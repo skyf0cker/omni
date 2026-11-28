@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Omni Preferences</title>
+	<link rel="stylesheet" href="options.css">
+</head>
+<body>
+	<main class="page">
+		<section class="glass-card" aria-label="Omni Preferences">
+			<header class="card-header">
+				<div class="brand">
+					<div class="brand-icon" aria-hidden="true">
+						<svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+							<circle cx="9" cy="9" r="6.25" stroke="currentColor" stroke-width="1.9"/>
+							<path d="M13.8 13.8L17.4 17.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						</svg>
+					</div>
+					<div class="brand-text">
+						<h1>Omni Preferences</h1>
+						<p>Control sources and individual built-in actions in the command palette.</p>
+					</div>
+				</div>
+				<div id="save-pill" class="save-pill" role="status" aria-live="polite">
+					<span class="save-dot"></span>
+					<span>Saved</span>
+				</div>
+			</header>
+
+			<div class="section-label">Search Sources</div>
+
+			<div class="toggle-list">
+				<label class="toggle-row" for="opt-tabs">
+					<div class="row-icon icon-blue" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+							<rect x="2.5" y="3.5" width="13" height="11" rx="2.5" stroke="currentColor" stroke-width="1.5"/>
+							<path d="M2.5 7H15.5" stroke="currentColor" stroke-width="1.5"/>
+						</svg>
+					</div>
+					<div class="row-copy">
+						<div class="row-title">Open tabs</div>
+						<div class="row-desc">Switch to any currently open browser tab</div>
+					</div>
+					<span class="switch">
+						<input id="opt-tabs" type="checkbox" data-key="showTabs" checked>
+						<span class="slider"></span>
+					</span>
+				</label>
+
+				<label class="toggle-row" for="opt-bookmarks">
+					<div class="row-icon icon-amber" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+							<path d="M4.5 3.5C4.5 2.95 4.95 2.5 5.5 2.5H12.5C13.05 2.5 13.5 2.95 13.5 3.5V15.25L9 12.25L4.5 15.25V3.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+						</svg>
+					</div>
+					<div class="row-copy">
+						<div class="row-title">Bookmarks</div>
+						<div class="row-desc">Include recent bookmarks in default search results</div>
+					</div>
+					<span class="switch">
+						<input id="opt-bookmarks" type="checkbox" data-key="showBookmarks" checked>
+						<span class="slider"></span>
+					</span>
+				</label>
+
+				<label class="toggle-row" for="opt-history">
+					<div class="row-icon icon-green" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+							<circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.5"/>
+							<path d="M9 5.5V9.2L11.5 10.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+						</svg>
+					</div>
+					<div class="row-copy">
+						<div class="row-title">Browsing history</div>
+						<div class="row-desc">Search full browsing history directly in the command box</div>
+					</div>
+					<span class="switch">
+						<input id="opt-history" type="checkbox" data-key="showHistory" checked>
+						<span class="slider"></span>
+					</span>
+				</label>
+
+				<label class="toggle-row" for="opt-actions">
+					<div class="row-icon icon-purple" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+							<path d="M10.2 2.5L4.5 10H9L7.8 15.5L13.5 8H9L10.2 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+						</svg>
+					</div>
+					<div class="row-copy">
+						<div class="row-title">Browser actions</div>
+						<div class="row-desc">Master switch for all built-in commands below</div>
+					</div>
+					<span class="switch">
+						<input id="opt-actions" type="checkbox" data-key="showActions" checked>
+						<span class="slider"></span>
+					</span>
+				</label>
+
+				<label class="toggle-row" for="opt-search">
+					<div class="row-icon icon-slate" aria-hidden="true">
+						<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+							<circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.5"/>
+							<path d="M2.6 9H15.4M9 2.5C10.7 4.3 11.6 6.55 11.6 9C11.6 11.45 10.7 13.7 9 15.5C7.3 13.7 6.4 11.45 6.4 9C6.4 6.55 7.3 4.3 9 2.5Z" stroke="currentColor" stroke-width="1.35"/>
+						</svg>
+					</div>
+					<div class="row-copy">
+						<div class="row-title">Web search &amp; Go to URL</div>
+						<div class="row-desc">Show fallback search engine and direct URL rows when typing</div>
+					</div>
+					<span class="switch">
+						<input id="opt-search" type="checkbox" data-key="showSearch" checked>
+						<span class="slider"></span>
+					</span>
+				</label>
+			</div>
+
+			<div class="divider"></div>
+
+			<section id="actions-section" class="actions-section" aria-label="Built-in Actions">
+				<div class="actions-toolbar">
+					<div class="actions-heading">
+						<span class="section-label-inline">Built-in Actions</span>
+						<span id="actions-count-pill" class="count-pill">0 / 0 enabled</span>
+					</div>
+					<div class="bulk-buttons">
+						<button type="button" id="enable-all-btn" class="mini-pill-btn">Enable all</button>
+						<button type="button" id="disable-all-btn" class="mini-pill-btn">Disable all</button>
+					</div>
+				</div>
+
+				<div id="master-off-banner" class="master-off-banner" hidden>
+					Master "Browser actions" toggle above is off — turn it on for these actions to appear.
+				</div>
+
+				<div class="filter-bar">
+					<svg class="filter-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+						<circle cx="9" cy="9" r="6.25" stroke="currentColor" stroke-width="1.8"/>
+						<path d="M13.8 13.8L17.4 17.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+					</svg>
+					<input id="action-filter" type="search" placeholder="Filter built-in actions (e.g. Notion, Clear, Tab)..." autocomplete="off" spellcheck="false">
+				</div>
+
+				<div id="actions-groups" class="actions-groups"></div>
+			</section>
+
+			<footer class="card-footer">
+				<div class="tips">
+					<span>Slash filters still work anytime:</span>
+					<span class="cap">/t</span>
+					<span class="cap">/b</span>
+					<span class="cap">/h</span>
+					<span class="cap">/a</span>
+					<span class="cap">/r</span>
+				</div>
+				<button type="button" id="reset-btn" class="reset-btn">Reset all</button>
+			</footer>
+		</section>
+	</main>
+	<script src="options.js"></script>
+</body>
+</html>

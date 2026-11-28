@@ -1,188 +1,620 @@
-// Workaround to capture Esc key on certain sites
-var isOpen = false;
-document.onkeyup = (e) => {
-	if (e.key == "Escape" && isOpen) {
-		browser.runtime.sendMessage({request:"close-omni"})
+function isContextValid() {
+	try {
+		return Boolean(typeof browser !== "undefined" && browser.runtime && browser.runtime.id);
+	} catch (e) {
+		return false;
 	}
 }
 
-$(document).ready(() => {
-	var actions = [];
-	var isFiltered = false;
+function safeGetURL(path) {
+	if (!isContextValid()) {
+		return "";
+	}
+	try {
+		return browser.runtime.getURL(path);
+	} catch (e) {
+		return "";
+	}
+}
 
-	// Append the omni into the current page
-	$.get(browser.runtime.getURL('/content.html'), (data) => {
-		$(data).appendTo('body');
-
-		// Get checkmark image for toast
-		$("#omni-extension-toast img").attr("src", browser.runtime.getURL("assets/check.svg"));
-
-		// Request actions from the background
-		browser.runtime.sendMessage({request:"get-actions"}, (response) => {
-			actions = response.actions;
-			populateOmni();
+function safeSendMessage(message, callback) {
+	if (!isContextValid()) {
+		return;
+	}
+	try {
+		browser.runtime.sendMessage(message, (response) => {
+			if (browser.runtime.lastError) {
+				return;
+			}
+			if (callback) {
+				callback(response);
+			}
 		});
+	} catch (e) {
+		// Extension context invalidated after reload
+	}
+}
 
-		// New tab page workaround
-		if (window.location.href == "browser-extension://mpanekjjajcabgnlbabmopeenljeoggm/newtab.html") {
-			isOpen = true;
-			$("#omni-extension").removeClass("omni-closing");
-			window.setTimeout(() => {
-				$("#omni-extension input").focus();
-			}, 100);
-		}
-	});
+// Workaround to capture Esc key on certain sites
+var isOpen = false;
+document.addEventListener("keyup", (e) => {
+	if (e.key == "Escape" && isOpen) {
+		safeSendMessage({request:"close-omni"});
+	}
+});
 
-	function renderAction(action, index, keys, img) {
-		var skip = "";
-		if (action.action == "search" || action.action == "goto") {
-			skip = "style='display:none'";
-		}
-		if (index != 0) {
-			$("#omni-extension #omni-list").append("<div class='omni-item' "+skip+" data-index='"+index+"' data-type='"+action.type+"'>"+img+"<div class='omni-item-details'><div class='omni-item-name'>"+action.title+"</div><div class='omni-item-desc'>"+action.desc+"</div></div>"+keys+"<div class='omni-select'>Select <span class='omni-shortcut'>⏎</span></div></div>");
-		} else {
-			$("#omni-extension #omni-list").append("<div class='omni-item omni-item-active' "+skip+" data-index='"+index+"' data-type='"+action.type+"'>"+img+"<div class='omni-item-details'><div class='omni-item-name'>"+action.title+"</div><div class='omni-item-desc'>"+action.desc+"</div></div>"+keys+"<div class='omni-select'>Select <span class='omni-shortcut'>⏎</span></div></div>");
-		}
-		if (!action.emoji) {
-			var loadimg = new Image();
-			loadimg.src = action.favIconUrl;
+function initOmni() {
+	if (!isContextValid() || !document.body) {
+		return;
+	}
+	var actions = [];
+	var settings = { showSearch: true, showHistory: true };
+	var isFiltered = false;
+	var filteredActions = [];
+	var filteredActiveIndex = 0;
+	var dynamicHistoryActions = [];
+	var historySearchTimer = null;
+	var historySearchSeq = 0;
+	var virtualList = null;
+	var lastSearchValue = "";
+	var lastMouseX = null;
+	var lastMouseY = null;
+	var fallbackGlobeUrl = safeGetURL("/assets/globe.svg");
+	var isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 
-			// Favicon doesn't load, use a fallback
-			loadimg.onerror = () => {
-				$(".omni-item[data-index='"+index+"'] img").attr("src", browser.runtime.getURL("/assets/globe.svg"));
+	var rootEl, inputEl, listEl, resultsEl, overlayEl, escBtnEl, settingsBtnEl, toastEl, toastTextEl;
+
+	function isNewTabPage() {
+		return window.location.href == safeGetURL("newtab.html") ||
+			window.location.href == "browser-extension://mpanekjjajcabgnlbabmopeenljeoggm/newtab.html";
+	}
+
+	function createSvgElement(tag, attrs) {
+		var el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+		Object.keys(attrs).forEach((k) => el.setAttribute(k, attrs[k]));
+		return el;
+	}
+
+	function isSafeIconUrl(url) {
+		if (!url || typeof url !== "string") {
+			return false;
+		}
+		return /^(https?:|chrome-extension:|moz-extension:|data:image\/)/i.test(url);
+	}
+
+	function createShortcutCap(text, id) {
+		var span = document.createElement("span");
+		span.className = "omni-shortcut";
+		if (id) {
+			span.id = id;
+		}
+		span.textContent = text;
+		return span;
+	}
+
+	// Build Omni UI with pure DOM APIs (zero innerHTML, zero jQuery, Trusted-Types safe)
+	function mountOmni() {
+		var oldExt = document.getElementById("omni-extension");
+		if (oldExt) oldExt.remove();
+		var oldToast = document.getElementById("omni-extension-toast");
+		if (oldToast) oldToast.remove();
+
+		rootEl = document.createElement("div");
+		rootEl.id = "omni-extension";
+		rootEl.className = "omni-closing omni-extension";
+
+		var wrap = document.createElement("div");
+		wrap.id = "omni-wrap";
+
+		var omni = document.createElement("div");
+		omni.id = "omni";
+
+		// Search Header
+		var searchBar = document.createElement("div");
+		searchBar.id = "omni-search";
+
+		var searchIcon = document.createElement("span");
+		searchIcon.id = "omni-search-icon";
+		searchIcon.setAttribute("aria-hidden", "true");
+		var searchSvg = createSvgElement("svg", { width: "20", height: "20", viewBox: "0 0 20 20", fill: "none" });
+		searchSvg.appendChild(createSvgElement("circle", { cx: "9", cy: "9", r: "6.25", stroke: "currentColor", "stroke-width": "1.8" }));
+		searchSvg.appendChild(createSvgElement("path", { d: "M13.8 13.8L17.4 17.4", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round" }));
+		searchIcon.appendChild(searchSvg);
+
+		inputEl = document.createElement("input");
+		inputEl.placeholder = "Type a command or search...";
+		inputEl.autocomplete = "off";
+		inputEl.spellcheck = false;
+
+		var headerActions = document.createElement("div");
+		headerActions.id = "omni-header-actions";
+
+		settingsBtnEl = document.createElement("button");
+		settingsBtnEl.type = "button";
+		settingsBtnEl.id = "omni-settings-btn";
+		settingsBtnEl.title = "Omni Preferences";
+		settingsBtnEl.setAttribute("aria-label", "Omni Preferences");
+		var gearSvg = createSvgElement("svg", { width: "14", height: "14", viewBox: "0 0 18 18", fill: "none" });
+		gearSvg.appendChild(createSvgElement("circle", { cx: "9", cy: "9", r: "2.6", stroke: "currentColor", "stroke-width": "1.5" }));
+		gearSvg.appendChild(createSvgElement("path", { d: "M9 2.2V3.8M9 14.2V15.8M2.2 9H3.8M14.2 9H15.8M4.2 4.2L5.3 5.3M12.7 12.7L13.8 13.8M13.8 4.2L12.7 5.3M5.3 12.7L4.2 13.8", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round" }));
+		settingsBtnEl.appendChild(gearSvg);
+
+		escBtnEl = document.createElement("button");
+		escBtnEl.type = "button";
+		escBtnEl.id = "omni-esc-badge";
+		escBtnEl.title = "Close (Esc)";
+		escBtnEl.textContent = "ESC";
+
+		headerActions.appendChild(settingsBtnEl);
+		headerActions.appendChild(escBtnEl);
+
+		searchBar.appendChild(searchIcon);
+		searchBar.appendChild(inputEl);
+		searchBar.appendChild(headerActions);
+
+		// List Container
+		listEl = document.createElement("div");
+		listEl.id = "omni-list";
+
+		// Footer
+		var footer = document.createElement("div");
+		footer.id = "omni-footer";
+
+		resultsEl = document.createElement("div");
+		resultsEl.id = "omni-results";
+		resultsEl.textContent = "0 results";
+
+		var arrows = document.createElement("div");
+		arrows.id = "omni-arrows";
+		arrows.appendChild(createShortcutCap("⌃P"));
+		arrows.appendChild(createShortcutCap("⌃N"));
+		arrows.appendChild(createShortcutCap("↑"));
+		arrows.appendChild(createShortcutCap("↓"));
+
+		var navText = document.createElement("span");
+		navText.className = "omni-hint-text";
+		navText.textContent = "navigate";
+		arrows.appendChild(navText);
+
+		var dot = document.createElement("span");
+		dot.className = "omni-hint-dot";
+		dot.setAttribute("aria-hidden", "true");
+		dot.textContent = "·";
+		arrows.appendChild(dot);
+
+		arrows.appendChild(createShortcutCap(isMac ? "⌘⏎" : "Ctrl⏎", "omni-newtab-key"));
+
+		var newTabText = document.createElement("span");
+		newTabText.className = "omni-hint-text";
+		newTabText.textContent = "new tab";
+		arrows.appendChild(newTabText);
+
+		footer.appendChild(resultsEl);
+		footer.appendChild(arrows);
+
+		omni.appendChild(searchBar);
+		omni.appendChild(listEl);
+		omni.appendChild(footer);
+		wrap.appendChild(omni);
+
+		overlayEl = document.createElement("div");
+		overlayEl.id = "omni-overlay";
+
+		rootEl.appendChild(wrap);
+		rootEl.appendChild(overlayEl);
+
+		// Toast
+		toastEl = document.createElement("div");
+		toastEl.id = "omni-extension-toast";
+
+		var toastIcon = document.createElement("span");
+		toastIcon.className = "omni-toast-icon";
+		toastIcon.setAttribute("aria-hidden", "true");
+		var checkSvg = createSvgElement("svg", { width: "12", height: "12", viewBox: "0 0 14 14", fill: "none" });
+		checkSvg.appendChild(createSvgElement("path", { d: "M3 7.4L5.6 10L11 4.2", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+		toastIcon.appendChild(checkSvg);
+
+		toastTextEl = document.createElement("span");
+		toastTextEl.className = "omni-toast-text";
+		toastTextEl.textContent = "The action has been successful";
+
+		toastEl.appendChild(toastIcon);
+		toastEl.appendChild(toastTextEl);
+
+		document.body.appendChild(rootEl);
+		document.body.appendChild(toastEl);
+	}
+
+	function destroyVirtualList() {
+		if (virtualList) {
+			if (virtualList.container && virtualList.handleScroll) {
+				virtualList.container.removeEventListener("scroll", virtualList.handleScroll);
+			}
+			virtualList = null;
+		}
+	}
+
+	function setActiveItem(targetEl) {
+		var actives = listEl.querySelectorAll(".omni-item-active");
+		for (var i = 0; i < actives.length; i++) {
+			actives[i].classList.remove("omni-item-active");
+		}
+		if (targetEl) {
+			targetEl.classList.add("omni-item-active");
+			if (isFiltered) {
+				filteredActiveIndex = Number(targetEl.getAttribute("data-index")) || 0;
 			}
 		}
+	}
+
+	function createActionItemElement(action, index, isActive, useUrlAsDesc) {
+		var item = document.createElement("div");
+		item.className = isActive ? "omni-item omni-item-active" : "omni-item";
+		item.setAttribute("data-index", String(index));
+		if (action.type) {
+			item.setAttribute("data-type", action.type);
+		}
+		if (action.url) {
+			item.setAttribute("data-url", action.url);
+		}
+		if (!useUrlAsDesc && (action.action == "search" || action.action == "goto")) {
+			item.style.display = "none";
+		}
+
+		// Icon well
+		var iconWrap = document.createElement("div");
+		iconWrap.className = "omni-icon-wrap";
+		if (action.emoji) {
+			var emojiEl = document.createElement("span");
+			emojiEl.className = "omni-emoji-action";
+			emojiEl.textContent = action.emojiChar || "";
+			iconWrap.appendChild(emojiEl);
+		} else {
+			var imgEl = document.createElement("img");
+			imgEl.className = "omni-icon";
+			imgEl.alt = "";
+			imgEl.decoding = "async";
+			imgEl.referrerPolicy = "no-referrer";
+			var iconUrl = isSafeIconUrl(action.favIconUrl) ? action.favIconUrl : fallbackGlobeUrl;
+			imgEl.addEventListener("error", () => {
+				if (imgEl.src !== fallbackGlobeUrl) {
+					imgEl.src = fallbackGlobeUrl;
+				}
+			});
+			imgEl.addEventListener("load", () => {
+				if (imgEl.naturalWidth === 0 && imgEl.naturalHeight === 0 && imgEl.src !== fallbackGlobeUrl) {
+					imgEl.src = fallbackGlobeUrl;
+				}
+			});
+			imgEl.src = iconUrl;
+			iconWrap.appendChild(imgEl);
+		}
+
+		// Details
+		var details = document.createElement("div");
+		details.className = "omni-item-details";
+
+		var nameEl = document.createElement("div");
+		nameEl.className = "omni-item-name";
+		nameEl.textContent = action.title || "";
+
+		var descEl = document.createElement("div");
+		descEl.className = "omni-item-desc";
+		descEl.textContent = useUrlAsDesc ? (action.url || "") : (action.desc || "");
+
+		details.appendChild(nameEl);
+		details.appendChild(descEl);
+
+		item.appendChild(iconWrap);
+		item.appendChild(details);
+
+		// Shortcut keys
+		if (action.keycheck && Array.isArray(action.keys) && action.keys.length) {
+			var keysWrap = document.createElement("div");
+			keysWrap.className = "omni-keys";
+			action.keys.forEach((key) => {
+				keysWrap.appendChild(createShortcutCap(key));
+			});
+			item.appendChild(keysWrap);
+		}
+
+		// Active select pill
+		var selectWrap = document.createElement("div");
+		selectWrap.className = "omni-select";
+		selectWrap.appendChild(document.createTextNode("Select "));
+		selectWrap.appendChild(createShortcutCap("⏎"));
+		item.appendChild(selectWrap);
+
+		return item;
+	}
+
+	function clearDynamicHistory() {
+		clearTimeout(historySearchTimer);
+		historySearchSeq++;
+		dynamicHistoryActions = [];
+		if (listEl) {
+			var dynNodes = listEl.querySelectorAll(".omni-dynamic-history");
+			for (var i = 0; i < dynNodes.length; i++) {
+				dynNodes[i].remove();
+			}
+		}
+	}
+
+	function scheduleLiveHistorySearch(query) {
+		clearTimeout(historySearchTimer);
+		var seq = ++historySearchSeq;
+		historySearchTimer = setTimeout(() => {
+			safeSendMessage({request:"search-history", query:query, maxResults:40}, (response) => {
+				if (!isOpen || isFiltered || seq !== historySearchSeq) {
+					return;
+				}
+				if (!response || !Array.isArray(response.history)) {
+					return;
+				}
+				// Clear previous dynamic history nodes
+				var oldNodes = listEl.querySelectorAll(".omni-dynamic-history");
+				for (var i = 0; i < oldNodes.length; i++) {
+					oldNodes[i].remove();
+				}
+				dynamicHistoryActions = [];
+
+				// Deduplicate against already visible items (tabs, bookmarks, recent history)
+				var seenUrls = new Set();
+				var existing = listEl.querySelectorAll(".omni-item");
+				for (var j = 0; j < existing.length; j++) {
+					if (existing[j].style.display !== "none") {
+						var u = existing[j].getAttribute("data-url");
+						if (u) seenUrls.add(u);
+					}
+				}
+
+				var fragment = document.createDocumentFragment();
+				var firstAddedEl = null;
+				for (var k = 0; k < response.history.length; k++) {
+					var item = response.history[k];
+					if (!item || !item.url || seenUrls.has(item.url)) {
+						continue;
+					}
+					seenUrls.add(item.url);
+					var dynIndex = dynamicHistoryActions.length;
+					dynamicHistoryActions.push(item);
+					var el = createActionItemElement(item, dynIndex, false, false);
+					el.classList.add("omni-dynamic-history");
+					el.setAttribute("data-dynamic-index", String(dynIndex));
+					if (!firstAddedEl) {
+						firstAddedEl = el;
+					}
+					fragment.appendChild(el);
+				}
+
+				if (!firstAddedEl) {
+					return;
+				}
+
+				// Insert before fallback search/goto rows so history matches rank above generic web search
+				var searchIdx = actions.findIndex(x => x.action == "search");
+				var gotoIdx = actions.findIndex(x => x.action == "goto");
+				var anchorEl = listEl.querySelector(".omni-item[data-index='" + searchIdx + "']") ||
+					listEl.querySelector(".omni-item[data-index='" + gotoIdx + "']");
+				if (anchorEl && anchorEl.parentNode === listEl) {
+					listEl.insertBefore(fragment, anchorEl);
+				} else {
+					listEl.appendChild(fragment);
+				}
+
+				var visible = getVisibleItems();
+				resultsEl.textContent = visible.length + " results";
+
+				// Only promote the new history match if active item is missing or is a fallback search/goto row
+				var currentActive = listEl.querySelector(".omni-item-active");
+				var isFallbackActive = !currentActive ||
+					currentActive.getAttribute("data-index") === String(searchIdx) ||
+					currentActive.getAttribute("data-index") === String(gotoIdx);
+				if (isFallbackActive) {
+					setActiveItem(firstAddedEl);
+				}
+			});
+		}, 100);
 	}
 
 	// Add actions to the omni
 	function populateOmni() {
-		$("#omni-extension #omni-list").html("");
+		clearDynamicHistory();
+		destroyVirtualList();
+		isFiltered = false;
+		filteredActions = [];
+		filteredActiveIndex = 0;
+
+		listEl.classList.remove("omni-list-virtual");
+		listEl.textContent = "";
+
+		var fragment = document.createDocumentFragment();
+		var hasActive = false;
+		var visibleCount = 0;
 		actions.forEach((action, index) => {
-			var keys = "";
-			if (action.keycheck) {
-					keys = "<div class='omni-keys'>";
-					action.keys.forEach(function(key){
-						keys += "<span class='omni-shortcut'>"+key+"</span>";
-					});
-					keys += "</div>";
+			var isHidden = action.action == "search" || action.action == "goto";
+			var isActive = false;
+			if (!isHidden) {
+				visibleCount++;
+				if (!hasActive) {
+					isActive = true;
+					hasActive = true;
+				}
 			}
-			
-			// Check if the action has an emoji or a favicon
-			if (!action.emoji) {
-				var onload = 'if ("naturalHeight" in this) {if (this.naturalHeight + this.naturalWidth === 0) {this.onerror();return;}} else if (this.width + this.height == 0) {this.onerror();return;}';
-				var img = "<img src='"+action.favIconUrl+"' alt='favicon' onload='"+onload+"' onerror='this.src=&quot;"+browser.runtime.getURL("/assets/globe.svg")+"&quot;' class='omni-icon'>";
-				renderAction(action, index, keys, img);
-			} else {
-				var img = "<span class='omni-emoji-action'>"+action.emojiChar+"</span>";
-				renderAction(action, index, keys, img);
-			}
-		})
-		$(".omni-extension #omni-results").html(actions.length+" results");
+			fragment.appendChild(createActionItemElement(action, index, isActive, false));
+		});
+		listEl.appendChild(fragment);
+		resultsEl.textContent = visibleCount + " results";
 	}
 
 	// Add filtered actions to the omni
-	function populateOmniFilter(actions) {
+	function populateOmniFilter(filteredList) {
+		destroyVirtualList();
 		isFiltered = true;
-		$("#omni-extension #omni-list").html("");
+		filteredActions = filteredList || [];
+		filteredActiveIndex = 0;
+
+		listEl.classList.add("omni-list-virtual");
+		listEl.textContent = "";
+
+		if (!filteredActions.length) {
+			resultsEl.textContent = "0 results";
+			return;
+		}
+
 		const renderRow = (index) => {
-			const action = actions[index]
-			var keys = "";
-			if (action.keycheck) {
-					keys = "<div class='omni-keys'>";
-					action.keys.forEach(function(key){
-						keys += "<span class='omni-shortcut'>"+key+"</span>";
-					});
-					keys += "</div>";
+			const action = filteredActions[index];
+			if (!action) {
+				var empty = document.createElement("div");
+				empty.style.display = "none";
+				return empty;
 			}
-			var img = "<img src='"+action.favIconUrl+"' alt='favicon' onerror='this.src=&quot;"+browser.runtime.getURL("/assets/globe.svg")+"&quot;' class='omni-icon'>";
-			if (action.emoji) {
-				img = "<span class='omni-emoji-action'>"+action.emojiChar+"</span>"
-			}
-			if (index != 0) {
-				return $("<div class='omni-item' data-index='"+index+"' data-type='"+action.type+"' data-url='"+action.url+"'>"+img+"<div class='omni-item-details'><div class='omni-item-name'>"+action.title+"</div><div class='omni-item-desc'>"+action.url+"</div></div>"+keys+"<div class='omni-select'>Select <span class='omni-shortcut'>⏎</span></div></div>")[0]
-			} else {
-				return $("<div class='omni-item omni-item-active' data-index='"+index+"' data-type='"+action.type+"' data-url='"+action.url+"'>"+img+"<div class='omni-item-details'><div class='omni-item-name'>"+action.title+"</div><div class='omni-item-desc'>"+action.url+"</div></div>"+keys+"<div class='omni-select'>Select <span class='omni-shortcut'>⏎</span></div></div>")[0]
+			return createActionItemElement(action, index, index === filteredActiveIndex, true);
+		};
+
+		virtualList = new VirtualizedList.default(listEl, {
+			height: 392,
+			rowHeight: 60,
+			rowCount: filteredActions.length,
+			renderRow,
+			onMount: () => {
+				resultsEl.textContent = filteredActions.length + " results";
+			},
+		});
+		virtualList.render();
+	}
+
+	function getVisibleItems() {
+		var items = listEl.querySelectorAll(".omni-item");
+		var visible = [];
+		for (var i = 0; i < items.length; i++) {
+			if (items[i].style.display !== "none") {
+				visible.push(items[i]);
 			}
 		}
-		actions.length && new VirtualizedList.default($("#omni-extension #omni-list")[0], {
-			height: 400,
-			rowHeight: 60,
-			rowCount: actions.length,
-			renderRow,
-			onMount: () => $(".omni-extension #omni-results").html(actions.length+" results"),
-		});
+		return visible;
+	}
+
+	// Move active selection up (-1) or down (+1)
+	function moveSelection(direction) {
+		if (isFiltered) {
+			if (!filteredActions.length) {
+				return;
+			}
+			var nextIndex = Math.max(0, Math.min(filteredActions.length - 1, filteredActiveIndex + direction));
+			if (nextIndex === filteredActiveIndex) {
+				return;
+			}
+			filteredActiveIndex = nextIndex;
+			var rowHeight = 60;
+			var rowTop = filteredActiveIndex * rowHeight;
+			var rowBottom = rowTop + rowHeight;
+			if (rowTop < listEl.scrollTop) {
+				listEl.scrollTop = rowTop;
+			} else if (rowBottom > listEl.scrollTop + listEl.clientHeight) {
+				listEl.scrollTop = rowBottom - listEl.clientHeight;
+			}
+			if (virtualList) {
+				virtualList.state.offset = listEl.scrollTop;
+				virtualList.render();
+			}
+			return;
+		}
+
+		var visible = getVisibleItems();
+		if (!visible.length) {
+			return;
+		}
+		var activeEl = listEl.querySelector(".omni-item-active");
+		var currentIdx = activeEl ? visible.indexOf(activeEl) : -1;
+		var targetIdx = currentIdx === -1
+			? 0
+			: Math.max(0, Math.min(visible.length - 1, currentIdx + direction));
+		var targetEl = visible[targetIdx];
+		if (targetEl && targetEl !== activeEl) {
+			setActiveItem(targetEl);
+			targetEl.scrollIntoView({block:"nearest", inline:"nearest"});
+		}
 	}
 
 	// Open the omni
 	function openOmni() {
-		browser.runtime.sendMessage({request:"get-actions"}, (response) => {
+		safeSendMessage({request:"get-actions"}, (response) => {
+			if (!response || !response.actions) {
+				return;
+			}
 			isOpen = true;
 			actions = response.actions;
-			$("#omni-extension input").val("");
+			if (response.settings) {
+				settings = response.settings;
+			}
+			lastSearchValue = "";
+			lastMouseX = null;
+			lastMouseY = null;
+			inputEl.value = "";
 			populateOmni();
-			$("html, body").stop();
-			$("#omni-extension").removeClass("omni-closing");
+			rootEl.classList.remove("omni-closing");
 			window.setTimeout(() => {
-				$("#omni-extension input").focus();
-				focusLock.on($("#omni-extension input").get(0));
-				$("#omni-extension input").focus();
+				inputEl.focus();
+				if (typeof focusLock !== "undefined" && focusLock.on) {
+					focusLock.on(inputEl);
+				}
+				inputEl.focus();
 			}, 100);
 		});
 	}
 
 	// Close the omni
 	function closeOmni() {
-		if (window.location.href == "browser-extension://mpanekjjajcabgnlbabmopeenljeoggm/newtab.html") {
-			browser.runtime.sendMessage({request:"restore-new-tab"});
+		if (isNewTabPage()) {
+			safeSendMessage({request:"restore-new-tab"});
 		} else {
 			isOpen = false;
-			$("#omni-extension").addClass("omni-closing");
+			if (typeof focusLock !== "undefined" && focusLock.off) {
+				focusLock.off(inputEl);
+			}
+			rootEl.classList.add("omni-closing");
 		}
-	}
-
-	// Hover over an action in the omni
-	function hoverItem() {
-		$(".omni-item-active").removeClass("omni-item-active");
-		$(this).addClass("omni-item-active");
 	}
 
 	// Show a toast when an action has been performed
 	function showToast(action) {
-		$("#omni-extension-toast span").html('"'+action.title+'" has been successfully performed');
-		$("#omni-extension-toast").addClass("omni-show-toast");
+		toastTextEl.textContent = '"' + action.title + '" has been successfully performed';
+		toastEl.classList.add("omni-show-toast");
 		setTimeout(() => {
-			$(".omni-show-toast").removeClass("omni-show-toast");
-		}, 3000)
+			toastEl.classList.remove("omni-show-toast");
+		}, 3000);
 	}
 
 	// Autocomplete commands. Since they all start with different letters, it can be the default behavior
 	function checkShortHand(e, value) {
-		var el = $(".omni-extension input");
-		if (e.keyCode != 8) {
+		var inputType = e && e.inputType ? e.inputType : "";
+		var isDelete = inputType.startsWith("delete");
+		if (!isDelete) {
 			if (value == "/t") {
-				el.val("/tabs ")
+				inputEl.value = "/tabs ";
 			} else if (value == "/b") {
-				el.val("/bookmarks ")
+				inputEl.value = "/bookmarks ";
 			} else if (value == "/h") {
-				el.val("/history ");
+				inputEl.value = "/history ";
 			} else if (value == "/r") {
-				el.val("/remove ");
+				inputEl.value = "/remove ";
 			} else if (value == "/a") {
-				el.val("/actions ");
+				inputEl.value = "/actions ";
 			}
 		} else {
 			if (value == "/tabs" || value == "/bookmarks" || value == "/actions" || value == "/remove" || value == "/history") {
-				el.val("");
+				inputEl.value = "";
 			}
 		}
 	}
 
 	// Add protocol
 	function addhttp(url) {
-			if (!/^(?:f|ht)tps?\:\/\//.test(url)) {
-					url = "http://" + url;
-			}
-			return url;
+		if (!/^(?:f|ht)tps?\:\/\//.test(url)) {
+			url = "http://" + url;
+		}
+		return url;
 	}
 
 	// Check if valid url
@@ -198,139 +630,150 @@ $(document).ready(() => {
 
 	// Search for an action in the omni
 	function search(e) {
-		if (e.keyCode == 37 || e.keyCode == 38 || e.keyCode == 39 || e.keyCode == 40 || e.keyCode == 13 || e.keyCode == 37) {
+		var rawValue = inputEl.value;
+		if (rawValue === lastSearchValue) {
 			return;
 		}
-		var value = $(this).val().toLowerCase();
+		var value = rawValue.toLowerCase();
 		checkShortHand(e, value);
-		value = $(this).val().toLowerCase();
+		rawValue = inputEl.value;
+		lastSearchValue = rawValue;
+		value = rawValue.toLowerCase();
+
+		var searchIdx = actions.findIndex(x => x.action == "search");
+		var gotoIdx = actions.findIndex(x => x.action == "goto");
+		clearDynamicHistory();
+
 		if (value.startsWith("/history")) {
-			$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-			$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
 			var tempvalue = value.replace("/history ", "");
-			var query = "";
-			if (tempvalue != "/history") {
-				query = value.replace("/history ", "");
-			}
-			browser.runtime.sendMessage({request:"search-history", query:query}, (response) => {
-				populateOmniFilter(response.history);
+			var query = tempvalue != "/history" ? tempvalue : "";
+			safeSendMessage({request:"search-history", query:query}, (response) => {
+				if (response && response.history) {
+					populateOmniFilter(response.history);
+				}
 			});
 		} else if (value.startsWith("/bookmarks")) {
-			$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-			$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
 			var tempvalue = value.replace("/bookmarks ", "");
-			if (tempvalue != "/bookmarks" && tempvalue != "") {
-				var query = value.replace("/bookmarks ", "");
-				browser.runtime.sendMessage({request:"search-bookmarks", query:query}, (response) => {
+			var bmQuery = tempvalue != "/bookmarks" ? tempvalue : "";
+			safeSendMessage({request:"search-bookmarks", query:bmQuery}, (response) => {
+				if (response && response.bookmarks) {
 					populateOmniFilter(response.bookmarks);
-				});
-			} else {
-				populateOmniFilter(actions.filter(x => x.type == "bookmark"));
-			}
+				}
+			});
 		} else {
 			if (isFiltered) {
 				populateOmni();
 				isFiltered = false;
 			}
-			$(".omni-extension #omni-list .omni-item").filter(function(){
+			var items = listEl.querySelectorAll(".omni-item");
+			var searchItem = listEl.querySelector(".omni-item[data-index='" + searchIdx + "']");
+			var gotoItem = listEl.querySelector(".omni-item[data-index='" + gotoIdx + "']");
+
+			for (var i = 0; i < items.length; i++) {
+				var item = items[i];
+				var itemType = item.getAttribute("data-type");
+				var nameText = (item.querySelector(".omni-item-name")?.textContent || "").toLowerCase();
+				var descText = (item.querySelector(".omni-item-desc")?.textContent || "").toLowerCase();
+				var show = false;
+
 				if (value.startsWith("/tabs")) {
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
-					var tempvalue = value.replace("/tabs ", "");
-					if (tempvalue == "/tabs") {
-						$(this).toggle($(this).attr("data-type") == "tab");
-					} else {
-						tempvalue = value.replace("/tabs ", "");
-						$(this).toggle(($(this).find(".omni-item-name").text().toLowerCase().indexOf(tempvalue) > -1 || $(this).find(".omni-item-desc").text().toLowerCase().indexOf(tempvalue) > -1) && $(this).attr("data-type") == "tab");
-					}
+					var q = value.replace("/tabs ", "");
+					show = q == "/tabs" ? itemType == "tab" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && itemType == "tab";
 				} else if (value.startsWith("/remove")) {
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
-					var tempvalue = value.replace("/remove ", "")
-					if (tempvalue == "/remove") {
-						$(this).toggle($(this).attr("data-type") == "bookmark" || $(this).attr("data-type") == "tab");
-					} else {
-						tempvalue = value.replace("/remove ", "");
-						$(this).toggle(($(this).find(".omni-item-name").text().toLowerCase().indexOf(tempvalue) > -1 || $(this).find(".omni-item-desc").text().toLowerCase().indexOf(tempvalue) > -1) && ($(this).attr("data-type") == "bookmark" || $(this).attr("data-type") == "tab"));
-					}
+					var q = value.replace("/remove ", "");
+					var isRemovable = itemType == "bookmark" || itemType == "tab";
+					show = q == "/remove" ? isRemovable : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && isRemovable;
 				} else if (value.startsWith("/actions")) {
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-					$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
-					var tempvalue = value.replace("/actions ", "")
-					if (tempvalue == "/actions") {
-						$(this).toggle($(this).attr("data-type") == "action");
-					} else {
-						tempvalue = value.replace("/actions ", "");
-						$(this).toggle(($(this).find(".omni-item-name").text().toLowerCase().indexOf(tempvalue) > -1 || $(this).find(".omni-item-desc").text().toLowerCase().indexOf(tempvalue) > -1) && $(this).attr("data-type") == "action");
-					}
+					var q = value.replace("/actions ", "");
+					show = q == "/actions" ? itemType == "action" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && itemType == "action";
 				} else {
-					$(this).toggle($(this).find(".omni-item-name").text().toLowerCase().indexOf(value) > -1 || $(this).find(".omni-item-desc").text().toLowerCase().indexOf(value) > -1);
-					if (value == "") {
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
-					} else if (!validURL(value)) {
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").show();
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").hide();
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"'] .omni-item-name").html('\"'+value+'\"');
-					} else {
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "search")+"']").hide();
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"']").show();
-						$(".omni-item[data-index='"+actions.findIndex(x => x.action == "goto")+"'] .omni-item-name").html(value);
-					}
+					show = nameText.indexOf(value) > -1 || descText.indexOf(value) > -1;
 				}
-			});
+
+				item.style.display = show ? "" : "none";
+			}
+
+			if (settings.showSearch === false || value.startsWith("/tabs") || value.startsWith("/remove") || value.startsWith("/actions") || value == "") {
+				if (searchItem) searchItem.style.display = "none";
+				if (gotoItem) gotoItem.style.display = "none";
+			} else if (!validURL(value)) {
+				if (searchItem) {
+					searchItem.style.display = "";
+					var sName = searchItem.querySelector(".omni-item-name");
+					if (sName) sName.textContent = '"' + rawValue + '"';
+				}
+				if (gotoItem) gotoItem.style.display = "none";
+			} else {
+				if (searchItem) searchItem.style.display = "none";
+				if (gotoItem) {
+					gotoItem.style.display = "";
+					var gName = gotoItem.querySelector(".omni-item-name");
+					if (gName) gName.textContent = rawValue;
+				}
+			}
+
+			var visible = getVisibleItems();
+			resultsEl.textContent = visible.length + " results";
+			setActiveItem(visible[0] || null);
+
+			if (settings.showHistory !== false && rawValue.trim() !== "" && !value.startsWith("/")) {
+				scheduleLiveHistorySearch(rawValue.trim());
+			}
 		}
-		
-		$(".omni-extension #omni-results").html($("#omni-extension #omni-list .omni-item:visible").length+" results");
-		$(".omni-item-active").removeClass("omni-item-active");
-		$(".omni-extension #omni-list .omni-item:visible").first().addClass("omni-item-active");
+	}
+
+	function openUrl(url, newTab) {
+		if (!url) {
+			return;
+		}
+		if (newTab) {
+			safeSendMessage({request:"open-url-new-tab", url:url});
+		} else {
+			window.open(url, "_self");
+		}
 	}
 
 	// Handle actions from the omni
 	function handleAction(e) {
-		var action = actions[$(".omni-item-active").attr("data-index")];
+		var activeEl = listEl.querySelector(".omni-item-active");
+		if (!activeEl) {
+			return;
+		}
+		var newTab = Boolean(e && (e.ctrlKey || e.metaKey));
+		var rawInput = inputEl.value;
+		var inputVal = rawInput.toLowerCase();
+		var action = isFiltered
+			? filteredActions[filteredActiveIndex]
+			: activeEl.hasAttribute("data-dynamic-index")
+				? dynamicHistoryActions[Number(activeEl.getAttribute("data-dynamic-index"))]
+				: actions[Number(activeEl.getAttribute("data-index"))];
 		closeOmni();
-		if ($(".omni-extension input").val().toLowerCase().startsWith("/remove")) {
-			browser.runtime.sendMessage({request:"remove", type:action.type, action:action});
-		} else if ($(".omni-extension input").val().toLowerCase().startsWith("/history")) {
-			if (e.ctrlKey || e.metaKey) {
-				window.open($(".omni-item-active").attr("data-url"));
-			} else {
-				window.open($(".omni-item-active").attr("data-url"), "_self");
+		if (inputVal.startsWith("/remove")) {
+			if (action) {
+				safeSendMessage({request:"remove", type:action.type, action:action});
 			}
-		} else if ($(".omni-extension input").val().toLowerCase().startsWith("/bookmarks")) {
-			if (e.ctrlKey || e.metaKey) {
-				window.open($(".omni-item-active").attr("data-url"));
-			} else {
-				window.open($(".omni-item-active").attr("data-url"), "_self");
-			}
-		} else {
-			browser.runtime.sendMessage({request:action.action, tab:action, query:$(".omni-extension input").val()});
+		} else if (inputVal.startsWith("/history") || inputVal.startsWith("/bookmarks")) {
+			var targetUrl = activeEl.getAttribute("data-url") || (action && action.url);
+			openUrl(targetUrl, newTab);
+		} else if (action) {
+			safeSendMessage({request:action.action, tab:action, query:rawInput, newTab:newTab});
 			switch (action.action) {
 				case "bookmark":
-					if (e.ctrlKey || e.metaKey) {
-						window.open(action.url);
-					} else {
-						window.open(action.url, "_self");
-					}
+				case "history-item":
+					openUrl(action.url, newTab);
 					break;
 				case "scroll-bottom":
-					window.scrollTo(0,document.body.scrollHeight);
+					window.scrollTo(0, document.body.scrollHeight);
 					showToast(action);
 					break;
 				case "scroll-top":
-					window.scrollTo(0,0);
+					window.scrollTo(0, 0);
 					break;
 				case "navigation":
-					if (e.ctrlKey || e.metaKey) {
-						window.open(action.url);
-					} else {
-						window.open(action.url, "_self");
-					}
+					openUrl(action.url, newTab);
 					break;
 				case "fullscreen":
-					var elem = document.documentElement;
-					elem.requestFullscreen();
+					document.documentElement.requestFullscreen();
 					break;
 				case "new-tab":
 					window.open("");
@@ -339,18 +782,10 @@ $(document).ready(() => {
 					window.open("mailto:");
 					break;
 				case "url":
-					if (e.ctrlKey || e.metaKey) {
-						window.open(action.url);
-					} else {
-						window.open(action.url, "_self");
-					}
+					openUrl(action.url, newTab);
 					break;
 				case "goto":
-					if (e.ctrlKey || e.metaKey) {
-						window.open(addhttp($(".omni-extension input").val()));
-					} else {
-						window.open(addhttp($(".omni-extension input").val()), "_self");
-					}
+					openUrl(addhttp(rawInput), newTab);
 					break;
 				case "print":
 					window.print();
@@ -367,66 +802,102 @@ $(document).ready(() => {
 		}
 
 		// Fetch actions again
-		browser.runtime.sendMessage({request:"get-actions"}, (response) => {
-			actions = response.actions;
-			populateOmni();
+		safeSendMessage({request:"get-actions"}, (response) => {
+			if (response && response.actions) {
+				actions = response.actions;
+				populateOmni();
+			}
 		});
 	}
 
 	// Customize the shortcut to open the Omni box
 	function openShortcuts() {
-		browser.runtime.sendMessage({request:"extensions/shortcuts"});
+		safeSendMessage({request:"extensions/shortcuts"});
 	}
 
+	// Mount UI immediately
+	mountOmni();
 
-	// Check which keys are down
+	// Request actions from the background
+	safeSendMessage({request:"get-actions"}, (response) => {
+		if (response && response.actions) {
+			actions = response.actions;
+			if (response.settings) {
+				settings = response.settings;
+			}
+			populateOmni();
+		}
+	});
+
+	// New tab page workaround
+	if (isNewTabPage()) {
+		isOpen = true;
+		rootEl.classList.remove("omni-closing");
+		window.setTimeout(() => {
+			inputEl.focus();
+		}, 100);
+	}
+
+	// Check which keys are down (for global Alt+Shift combos)
 	var down = [];
 
-	$(document).keydown((e) => {
+	window.addEventListener("keydown", (e) => {
 		down[e.keyCode] = true;
-		if (down[38]) {
-			// Up key
-			if ($(".omni-item-active").prevAll("div").not(":hidden").first().length) {
-				var previous = $(".omni-item-active").prevAll("div").not(":hidden").first();
-				$(".omni-item-active").removeClass("omni-item-active");
-				previous.addClass("omni-item-active");
-				previous[0].scrollIntoView({block:"nearest", inline:"nearest"});
-			}
-		} else if (down[40]) {
-			// Down key
-			if ($(".omni-item-active").nextAll("div").not(":hidden").first().length) {
-				var next = $(".omni-item-active").nextAll("div").not(":hidden").first();
-				$(".omni-item-active").removeClass("omni-item-active");
-				next.addClass("omni-item-active");
-				next[0].scrollIntoView({block:"nearest", inline:"nearest"});
-			}
-		} else if (down[27] && isOpen) {
-			// Esc key
+		if (!isOpen) {
+			return;
+		}
+		var key = e.key ? e.key.toLowerCase() : "";
+		var isPrev = e.keyCode === 38 || e.key === "ArrowUp" ||
+			(e.ctrlKey && !e.metaKey && !e.altKey && (key === "p" || e.code === "KeyP" || e.keyCode === 80));
+		var isNext = e.keyCode === 40 || e.key === "ArrowDown" ||
+			(e.ctrlKey && !e.metaKey && !e.altKey && (key === "n" || e.code === "KeyN" || e.keyCode === 78));
+
+		if (isPrev) {
+			e.preventDefault();
+			e.stopPropagation();
+			e.stopImmediatePropagation();
+			moveSelection(-1);
+		} else if (isNext) {
+			e.preventDefault();
+			e.stopPropagation();
+			e.stopImmediatePropagation();
+			moveSelection(1);
+		} else if (e.keyCode === 27 || e.key === "Escape") {
+			e.preventDefault();
+			e.stopPropagation();
 			closeOmni();
-		} else if (down[13] && isOpen) {
-			// Enter key
+		} else if ((e.keyCode === 13 || e.key === "Enter") && !e.isComposing) {
+			e.preventDefault();
+			e.stopPropagation();
+			e.stopImmediatePropagation();
 			handleAction(e);
 		}
-	}).keyup((e) => {
+	}, true);
+
+	document.addEventListener("keyup", () => {
 		if (down[18] && down[16] && down[80]) {
 			if (actions.find(x => x.action == "pin") != undefined) {
-				browser.runtime.sendMessage({request:"pin-tab"});
+				safeSendMessage({request:"pin-tab"});
 			} else {
-				browser.runtime.sendMessage({request:"unpin-tab"});
+				safeSendMessage({request:"unpin-tab"});
 			}
-			browser.runtime.sendMessage({request:"get-actions"}, (response) => {
-				actions = response.actions;
-				populateOmni();
+			safeSendMessage({request:"get-actions"}, (response) => {
+				if (response && response.actions) {
+					actions = response.actions;
+					populateOmni();
+				}
 			});
 		} else if (down[18] && down[16] && down[77]) {
 			if (actions.find(x => x.action == "mute") != undefined) {
-				browser.runtime.sendMessage({request:"mute-tab"});
+				safeSendMessage({request:"mute-tab"});
 			} else {
-				browser.runtime.sendMessage({request:"unmute-tab"});
+				safeSendMessage({request:"unmute-tab"});
 			}
-			browser.runtime.sendMessage({request:"get-actions"}, (response) => {
-				actions = response.actions;
-				populateOmni();
+			safeSendMessage({request:"get-actions"}, (response) => {
+				if (response && response.actions) {
+					actions = response.actions;
+					populateOmni();
+				}
 			});
 		} else if (down[18] && down[16] && down[67]) {
 			window.open("mailto:");
@@ -435,22 +906,65 @@ $(document).ready(() => {
 		down = [];
 	});
 
-	// Recieve messages from background
-	browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-		if (message.request == "open-omni") {
-			if (isOpen) {
-				closeOmni();
-			} else {
-				openOmni();
-			}
-		} else if (message.request == "close-omni") {
-			closeOmni();
+	// Receive messages from background
+	if (isContextValid()) {
+		try {
+			browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+				if (message.request == "open-omni") {
+					if (isOpen) {
+						closeOmni();
+					} else {
+						openOmni();
+					}
+				} else if (message.request == "close-omni") {
+					closeOmni();
+				}
+			});
+		} catch (e) {}
+	}
+
+	document.addEventListener("click", (e) => {
+		if (e.target && e.target.closest && e.target.closest("#open-page-omni-extension-thing")) {
+			openShortcuts();
 		}
 	});
 
-	$(document).on("click", "#open-page-omni-extension-thing", openShortcuts);
-	$(document).on("mouseover", ".omni-extension .omni-item:not(.omni-item-active)", hoverItem);
-	$(document).on("keyup", ".omni-extension input", search);
-	$(document).on("click", ".omni-item-active", handleAction);
-	$(document).on("click", ".omni-extension #omni-overlay", closeOmni);
-});
+	listEl.addEventListener("mousemove", (e) => {
+		if (lastMouseX === null || lastMouseY === null) {
+			lastMouseX = e.clientX;
+			lastMouseY = e.clientY;
+			return;
+		}
+		if (e.clientX === lastMouseX && e.clientY === lastMouseY) {
+			return;
+		}
+		lastMouseX = e.clientX;
+		lastMouseY = e.clientY;
+		var item = e.target && e.target.closest ? e.target.closest(".omni-item") : null;
+		if (item && !item.classList.contains("omni-item-active")) {
+			setActiveItem(item);
+		}
+	});
+
+	listEl.addEventListener("click", (e) => {
+		var item = e.target && e.target.closest ? e.target.closest(".omni-item") : null;
+		if (item) {
+			setActiveItem(item);
+			handleAction(e);
+		}
+	});
+
+	inputEl.addEventListener("input", search);
+	overlayEl.addEventListener("click", closeOmni);
+	escBtnEl.addEventListener("click", closeOmni);
+	settingsBtnEl.addEventListener("click", () => {
+		closeOmni();
+		safeSendMessage({request:"omni-settings"});
+	});
+}
+
+if (document.readyState === "loading") {
+	document.addEventListener("DOMContentLoaded", initOmni);
+} else {
+	initOmni();
+}

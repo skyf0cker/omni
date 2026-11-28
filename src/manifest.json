@@ -34,7 +34,7 @@
 				"<all_urls>"
 			],
 			"run_at": "document_end",
-			"js": ["focus.js", "jquery.js", "content.js", "virtualized-list.min.js"],
+			"js": ["focus.js", "content.js", "virtualized-list.min.js"],
 			"css": ["content.css"]
 		}
 	],
@@ -44,8 +44,12 @@
 			"matches": ["<all_urls>"]
 		}
 	],
+	"options_ui": {
+		"page": "options.html",
+		"open_in_tab": true
+	},
 	"permissions": [
-		"tabs", "activeTab", "bookmarks", "browsingData", "history", "scripting", "search"
+		"tabs", "activeTab", "bookmarks", "browsingData", "history", "scripting", "search", "storage"
 	],
 	"host_permissions": [
 		"https://www.googleapis.com/*", "https://gstatic.com/*", "*://*/*"

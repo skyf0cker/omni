@@ -1,122 +1,153 @@
 let actions = [];
 let newtaburl = "";
 
-// Clear actions and append default ones
-const clearActions = () => {
-	getCurrentTab().then((response) => {
-		actions = [];
-		const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-		let muteaction = {title:"Mute tab", desc:"Mute the current tab", type:"action", action:"mute", emoji:true, emojiChar:"🔇", keycheck:true, keys:['⌥','⇧', 'M']};
-		let pinaction = {title:"Pin tab", desc:"Pin the current tab", type:"action", action:"pin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
-		if (response.mutedInfo.muted) {
-			muteaction = {title:"Unmute tab", desc:"Unmute the current tab", type:"action", action:"unmute", emoji:true, emojiChar:"🔈", keycheck:true, keys:['⌥','⇧', 'M']};
-		}
-		if (response.pinned) {
-			pinaction = {title:"Unpin tab", desc:"Unpin the current tab", type:"action", action:"unpin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
-		}
-		actions = [
-			{title:"New tab", desc:"Open a new tab", type:"action", action:"new-tab", emoji:true, emojiChar:"✨", keycheck:true, keys:['⌘','T']},
-			{title:"Bookmark", desc:"Create a bookmark", type:"action", action:"create-bookmark", emoji:true, emojiChar:"📕", keycheck:true, keys:['⌘','D']},
-			pinaction,
-			{title:"Fullscreen", desc:"Make the page fullscreen", type:"action", action:"fullscreen", emoji:true, emojiChar:"🖥", keycheck:true, keys:['⌘', 'Ctrl', 'F']},
-			muteaction,
-			{title:"Reload", desc:"Reload the page", type:"action", action:"reload", emoji:true, emojiChar:"♻️", keycheck:true, keys:['⌘','⇧', 'R']},
-			{title:"Help", desc:"Get help with Omni on GitHub", type:"action", action:"url", url:"https://github.com/alyssaxuu/omni", emoji:true, emojiChar:"🤔", keycheck:false},
-			{title:"Compose email", desc:"Compose a new email", type:"action", action:"email", emoji:true, emojiChar:"✉️", keycheck:true, keys:['⌥','⇧', 'C']},
-			{title:"Print page", desc:"Print the current page", type:"action", action:"print", emoji:true, emojiChar:"🖨️", keycheck:true, keys:['⌘', 'P']},
-			{title:"New Notion page", desc:"Create a new Notion page", type:"action", action:"url", url:"https://notion.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-notion.png"), keycheck:false},
-			{title:"New Sheets spreadsheet", desc:"Create a new Google Sheets spreadsheet", type:"action", action:"url", url:"https://sheets.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-sheets.png"), keycheck:false},
-			{title:"New Docs document", desc:"Create a new Google Docs document", type:"action", action:"url", emoji:false, url:"https://docs.new", favIconUrl:chrome.runtime.getURL("assets/logo-docs.png"), keycheck:false},
-			{title:"New Slides presentation", desc:"Create a new Google Slides presentation", type:"action", action:"url", url:"https://slides.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-slides.png"), keycheck:false},
-			{title:"New form", desc:"Create a new Google Forms form", type:"action", action:"url", url:"https://forms.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-forms.png"), keycheck:false},
-			{title:"New Medium story", desc:"Create a new Medium story", type:"action", action:"url", url:"https://story.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-medium.png"), keycheck:false},
-			{title:"New GitHub repository", desc:"Create a new GitHub repository", type:"action", action:"url", url:"https://github.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-github.png"), keycheck:false},
-			{title:"New GitHub gist", desc:"Create a new GitHub gist", type:"action", action:"url", url:"https://gist.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-github.png"), keycheck:false},
-			{title:"New CodePen pen", desc:"Create a new CodePen pen", type:"action", action:"url", url:"https://pen.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-codepen.png"), keycheck:false},
-			{title:"New Excel spreadsheet", desc:"Create a new Excel spreadsheet", type:"action", action:"url", url:"https://excel.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-excel.png"), keycheck:false},
-			{title:"New PowerPoint presentation", desc:"Create a new PowerPoint presentation", type:"action", url:"https://powerpoint.new", action:"url", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-powerpoint.png"), keycheck:false},
-			{title:"New Word document", desc:"Create a new Word document", type:"action", action:"url", url:"https://word.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-word.png"), keycheck:false},
-			{title:"Create a whiteboard", desc:"Create a collaborative whiteboard", type:"action", action:"url", url:"https://whiteboard.new", emoji:true, emojiChar:"🧑‍🏫", keycheck:false},
-			{title:"Record a video", desc:"Record and edit a video", type:"action", action:"url", url:"https://recording.new", emoji:true, emojiChar:"📹", keycheck:false},
-			{title:"Create a Figma file", desc:"Create a new Figma file", type:"action", action:"url", url:"https://figma.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-figma.png"), keycheck:false},
-			{title:"Create a FigJam file", desc:"Create a new FigJam file", type:"action", action:"url", url:"https://figjam.new", emoji:true, emojiChar:"🖌", keycheck:false},
-			{title:"Hunt a product", desc:"Submit a product to Product Hunt", type:"action", action:"url", url:"https://www.producthunt.com/posts/new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-producthunt.png"), keycheck:false},
-			{title:"Make a tweet", desc:"Make a tweet on Twitter", type:"action", action:"url", url:"https://twitter.com/intent/tweet", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-twitter.png"), keycheck:false},
-			{title:"Create a playlist", desc:"Create a Spotify playlist", type:"action", action:"url", url:"https://playlist.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-spotify.png"), keycheck:false},
-			{title:"Create a Canva design", desc:"Create a new design with Canva", type:"action", action:"url", url:"https://design.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-canva.png"), keycheck:false},
-			{title:"Create a new podcast episode", desc:"Create a new podcast episode with Anchor", type:"action", action:"url", url:"https://episode.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-anchor.png"), keycheck:false},
-			{title:"Edit an image", desc:"Edit an image with Adobe Photoshop", type:"action", action:"url", url:"https://photo.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-photoshop.png"), keycheck:false},
-			{title:"Convert to PDF", desc:"Convert a file to PDF", type:"action", action:"url", url:"https://pdf.new", emoji:true, emojiChar:"📄", keycheck:false},
-			{title:"Scan a QR code", desc:"Scan a QR code with your camera", type:"action", action:"url", url:"https://scan.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-qr.png"), keycheck:false},
-			{title:"Add a task to Asana", desc:"Create a new task in Asana", type:"action", action:"url", url:"https://task.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-asana.png"), keycheck:false},
-			{title:"Add an issue to Linear", desc:"Create a new issue in Linear", type:"action", action:"url", url:"https://linear.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-linear.png"), keycheck:false},
-			{title:"Add a task to WIP", desc:"Create a new task in WIP", type:"action", action:"url", url:"https://todo.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-wip.png"), keycheck:false},
-			{title:"Create an event", desc:"Add an event to Google Calendar", type:"action", action:"url", url:"https://cal.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-calendar.png"), keycheck:false},
-			{title:"Add a note", desc:"Add a note to Google Keep", type:"action", action:"url", emoji:false, url:"https://note.new", favIconUrl:chrome.runtime.getURL("assets/logo-keep.png"), keycheck:false},
-			{title:"New meeting", desc:"Start a Google Meet meeting", type:"action", action:"url", emoji:false, url:"https://meet.new", favIconUrl:chrome.runtime.getURL("assets/logo-meet.png"), keycheck:false},
-			{title:"Browsing history", desc:"Browse through your browsing history", type:"action", action:"history", emoji:true, emojiChar:"🗂", keycheck:true, keys:['⌘','Y']},
-			{title:"Incognito mode", desc:"Open an incognito window", type:"action", action:"incognito", emoji:true, emojiChar:"🕵️", keycheck:true, keys:['⌘','⇧', 'N']},
-			{title:"Downloads", desc:"Browse through your downloads", type:"action", action:"downloads", emoji:true, emojiChar:"📦", keycheck:true, keys:['⌘','⇧', 'J']},
-			{title:"Extensions", desc:"Manage your Chrome Extensions", type:"action", action:"extensions", emoji:true, emojiChar:"🧩", keycheck:false, keys:['⌘','D']},
-			{title:"Chrome settings", desc:"Open the Chrome settings", type:"action", action:"settings", emoji:true, emojiChar:"⚙️", keycheck:true, keys:['⌘',',']},
-			{title:"Scroll to bottom", desc:"Scroll to the bottom of the page", type:"action", action:"scroll-bottom", emoji:true, emojiChar:"👇", keycheck:true, keys:['⌘','↓']},
-			{title:"Scroll to top", desc:"Scroll to the top of the page", type:"action", action:"scroll-top", emoji:true, emojiChar:"👆", keycheck:true, keys:['⌘','↑']},
-			{title:"Go back", desc:"Go back in history for the current tab", type:"action", action:"go-back", emoji:true, emojiChar:"👈",  keycheck:true, keys:['⌘','←']},
-			{title:"Go forward", desc:"Go forward in history for the current tab", type:"action", action:"go-forward", emoji:true, emojiChar:"👉", keycheck:true, keys:['⌘','→']},
-			{title:"Duplicate tab", desc:"Make a copy of the current tab", type:"action", action:"duplicate-tab", emoji:true, emojiChar:"📋", keycheck:true, keys:['⌥','⇧', 'D']},
-			{title:"Close tab", desc:"Close the current tab", type:"action", action:"close-tab", emoji:true, emojiChar:"🗑", keycheck:true, keys:['⌘','W']},
-			{title:"Close window", desc:"Close the current window", type:"action", action:"close-window", emoji:true, emojiChar:"💥", keycheck:true, keys:['⌘','⇧', 'W']},
-			{title:"Manage browsing data", desc:"Manage your browsing data", type:"action", action:"manage-data", emoji:true, emojiChar:"🔬", keycheck:true, keys:['⌘','⇧', 'Delete']},
-			{title:"Clear all browsing data", desc:"Clear all of your browsing data", type:"action", action:"remove-all", emoji:true, emojiChar:"🧹", keycheck:false, keys:['⌘','D']},
-			{title:"Clear browsing history", desc:"Clear all of your browsing history", type:"action", action:"remove-history", emoji:true, emojiChar:"🗂", keycheck:false, keys:['⌘','D']},
-			{title:"Clear cookies", desc:"Clear all cookies", type:"action", action:"remove-cookies", emoji:true, emojiChar:"🍪", keycheck:false, keys:['⌘','D']},
-			{title:"Clear cache", desc:"Clear the cache", type:"action", action:"remove-cache", emoji:true, emojiChar:"🗄", keycheck:false, keys:['⌘','D']},
-			{title:"Clear local storage", desc:"Clear the local storage", type:"action", action:"remove-local-storage", emoji:true, emojiChar:"📦", keycheck:false, keys:['⌘','D']},
-			{title:"Clear passwords", desc:"Clear all saved passwords", type:"action", action:"remove-passwords", emoji:true, emojiChar:"🔑", keycheck:false, keys:['⌘','D']},
-		];
+const DEFAULT_SETTINGS = {
+	showTabs: true,
+	showBookmarks: true,
+	showHistory: true,
+	showActions: true,
+	showSearch: true,
+	disabledActions: []
+};
 
-		if (!isMac) {
-			for (action of actions) {
-				switch (action.action) {
-					case "reload":
-						action.keys = ['F5'];
-						break;
-					case "fullscreen":
-						action.keys = ['F11'];
-						break;
-					case "downloads":
-						action.keys = ['Ctrl', 'J'];
-						break;
-					case "settings":
-						action.keycheck = false;
-						break;
-					case "history":
-						action.keys = ['Ctrl', 'H'];
-						break;
-					case "go-back":
-						action.keys = ['Alt','←'];
-						break;
-					case "go-forward":
-						action.keys = ['Alt','→']
-						break;
-					case "scroll-top":
-						action.keys = ['Home'];
-						break;
-					case "scroll-bottom":
-						action.keys = ['End'];
-						break;
+const getSettings = () => new Promise((resolve) => {
+	try {
+		chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
+			if (chrome.runtime.lastError) {
+				resolve(Object.assign({}, DEFAULT_SETTINGS));
+				return;
+			}
+			resolve(Object.assign({}, DEFAULT_SETTINGS, stored || {}));
+		});
+	} catch (e) {
+		resolve(Object.assign({}, DEFAULT_SETTINGS));
+	}
+});
+
+const getHostname = (url) => {
+	try {
+		return new URL(url).hostname.replace(/^www\./, "");
+	} catch (e) {
+		return "";
+	}
+};
+
+// Build default browser actions
+const getDefaultActions = async () => {
+	const response = await getCurrentTab();
+	const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+	let muteaction = {id:"mute-tab", category:"Tabs & Navigation", title:"Mute tab", desc:"Mute the current tab", type:"action", action:"mute", emoji:true, emojiChar:"🔇", keycheck:true, keys:['⌥','⇧', 'M']};
+	let pinaction = {id:"pin-tab", category:"Tabs & Navigation", title:"Pin tab", desc:"Pin the current tab", type:"action", action:"pin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
+	if (response && response.mutedInfo && response.mutedInfo.muted) {
+		muteaction = {id:"mute-tab", category:"Tabs & Navigation", title:"Unmute tab", desc:"Unmute the current tab", type:"action", action:"unmute", emoji:true, emojiChar:"🔈", keycheck:true, keys:['⌥','⇧', 'M']};
+	}
+	if (response && response.pinned) {
+		pinaction = {id:"pin-tab", category:"Tabs & Navigation", title:"Unpin tab", desc:"Unpin the current tab", type:"action", action:"unpin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
+	}
+	const defaultActions = [
+		{id:"new-tab", category:"Tabs & Navigation", title:"New tab", desc:"Open a new tab", type:"action", action:"new-tab", emoji:true, emojiChar:"✨", keycheck:true, keys:['⌘','T']},
+		{id:"create-bookmark", category:"Browser & Tools", title:"Bookmark", desc:"Create a bookmark", type:"action", action:"create-bookmark", emoji:true, emojiChar:"📕", keycheck:true, keys:['⌘','D']},
+		pinaction,
+		{id:"fullscreen", category:"Tabs & Navigation", title:"Fullscreen", desc:"Make the page fullscreen", type:"action", action:"fullscreen", emoji:true, emojiChar:"🖥", keycheck:true, keys:['⌘', 'Ctrl', 'F']},
+		muteaction,
+		{id:"reload", category:"Tabs & Navigation", title:"Reload", desc:"Reload the page", type:"action", action:"reload", emoji:true, emojiChar:"♻️", keycheck:true, keys:['⌘','⇧', 'R']},
+		{id:"omni-settings", category:"Browser & Tools", title:"Omni settings", desc:"Configure which sources appear in Omni", type:"action", action:"omni-settings", emoji:true, emojiChar:"🎛️", keycheck:false},
+		{id:"help", category:"Browser & Tools", title:"Help", desc:"Get help with Omni on GitHub", type:"action", action:"url", url:"https://github.com/alyssaxuu/omni", emoji:true, emojiChar:"🤔", keycheck:false},
+		{id:"compose-email", category:"Create & Web Shortcuts", title:"Compose email", desc:"Compose a new email", type:"action", action:"email", emoji:true, emojiChar:"✉️", keycheck:true, keys:['⌥','⇧', 'C']},
+		{id:"print-page", category:"Browser & Tools", title:"Print page", desc:"Print the current page", type:"action", action:"print", emoji:true, emojiChar:"🖨️", keycheck:true, keys:['⌘', 'P']},
+		{id:"new-notion", category:"Create & Web Shortcuts", title:"New Notion page", desc:"Create a new Notion page", type:"action", action:"url", url:"https://notion.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-notion.png"), keycheck:false},
+		{id:"new-sheets", category:"Create & Web Shortcuts", title:"New Sheets spreadsheet", desc:"Create a new Google Sheets spreadsheet", type:"action", action:"url", url:"https://sheets.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-sheets.png"), keycheck:false},
+		{id:"new-docs", category:"Create & Web Shortcuts", title:"New Docs document", desc:"Create a new Google Docs document", type:"action", action:"url", emoji:false, url:"https://docs.new", favIconUrl:chrome.runtime.getURL("assets/logo-docs.png"), keycheck:false},
+		{id:"new-slides", category:"Create & Web Shortcuts", title:"New Slides presentation", desc:"Create a new Google Slides presentation", type:"action", action:"url", url:"https://slides.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-slides.png"), keycheck:false},
+		{id:"new-forms", category:"Create & Web Shortcuts", title:"New form", desc:"Create a new Google Forms form", type:"action", action:"url", url:"https://forms.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-forms.png"), keycheck:false},
+		{id:"new-medium", category:"Create & Web Shortcuts", title:"New Medium story", desc:"Create a new Medium story", type:"action", action:"url", url:"https://story.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-medium.png"), keycheck:false},
+		{id:"new-github-repo", category:"Create & Web Shortcuts", title:"New GitHub repository", desc:"Create a new GitHub repository", type:"action", action:"url", url:"https://github.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-github.png"), keycheck:false},
+		{id:"new-github-gist", category:"Create & Web Shortcuts", title:"New GitHub gist", desc:"Create a new GitHub gist", type:"action", action:"url", url:"https://gist.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-github.png"), keycheck:false},
+		{id:"new-codepen", category:"Create & Web Shortcuts", title:"New CodePen pen", desc:"Create a new CodePen pen", type:"action", action:"url", url:"https://pen.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-codepen.png"), keycheck:false},
+		{id:"new-excel", category:"Create & Web Shortcuts", title:"New Excel spreadsheet", desc:"Create a new Excel spreadsheet", type:"action", action:"url", url:"https://excel.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-excel.png"), keycheck:false},
+		{id:"new-powerpoint", category:"Create & Web Shortcuts", title:"New PowerPoint presentation", desc:"Create a new PowerPoint presentation", type:"action", action:"url", url:"https://powerpoint.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-powerpoint.png"), keycheck:false},
+		{id:"new-word", category:"Create & Web Shortcuts", title:"New Word document", desc:"Create a new Word document", type:"action", action:"url", url:"https://word.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-word.png"), keycheck:false},
+		{id:"new-whiteboard", category:"Create & Web Shortcuts", title:"Create a whiteboard", desc:"Create a collaborative whiteboard", type:"action", action:"url", url:"https://whiteboard.new", emoji:true, emojiChar:"🧑‍🏫", keycheck:false},
+		{id:"new-recording", category:"Create & Web Shortcuts", title:"Record a video", desc:"Record and edit a video", type:"action", action:"url", url:"https://recording.new", emoji:true, emojiChar:"📹", keycheck:false},
+		{id:"new-figma", category:"Create & Web Shortcuts", title:"Create a Figma file", desc:"Create a new Figma file", type:"action", action:"url", url:"https://figma.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-figma.png"), keycheck:false},
+		{id:"new-figjam", category:"Create & Web Shortcuts", title:"Create a FigJam file", desc:"Create a new FigJam file", type:"action", action:"url", url:"https://figjam.new", emoji:true, emojiChar:"🖌", keycheck:false},
+		{id:"new-producthunt", category:"Create & Web Shortcuts", title:"Hunt a product", desc:"Submit a product to Product Hunt", type:"action", action:"url", url:"https://www.producthunt.com/posts/new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-producthunt.png"), keycheck:false},
+		{id:"new-tweet", category:"Create & Web Shortcuts", title:"Make a tweet", desc:"Make a tweet on Twitter", type:"action", action:"url", url:"https://twitter.com/intent/tweet", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-twitter.png"), keycheck:false},
+		{id:"new-playlist", category:"Create & Web Shortcuts", title:"Create a playlist", desc:"Create a Spotify playlist", type:"action", action:"url", url:"https://playlist.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-spotify.png"), keycheck:false},
+		{id:"new-canva", category:"Create & Web Shortcuts", title:"Create a Canva design", desc:"Create a new design with Canva", type:"action", action:"url", url:"https://design.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-canva.png"), keycheck:false},
+		{id:"new-podcast", category:"Create & Web Shortcuts", title:"Create a new podcast episode", desc:"Create a new podcast episode with Anchor", type:"action", action:"url", url:"https://episode.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-anchor.png"), keycheck:false},
+		{id:"new-photoshop", category:"Create & Web Shortcuts", title:"Edit an image", desc:"Edit an image with Adobe Photoshop", type:"action", action:"url", url:"https://photo.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-photoshop.png"), keycheck:false},
+		{id:"new-pdf", category:"Create & Web Shortcuts", title:"Convert to PDF", desc:"Convert a file to PDF", type:"action", action:"url", url:"https://pdf.new", emoji:true, emojiChar:"📄", keycheck:false},
+		{id:"new-qr", category:"Create & Web Shortcuts", title:"Scan a QR code", desc:"Scan a QR code with your camera", type:"action", action:"url", url:"https://scan.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-qr.png"), keycheck:false},
+		{id:"new-asana", category:"Create & Web Shortcuts", title:"Add a task to Asana", desc:"Create a new task in Asana", type:"action", action:"url", url:"https://task.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-asana.png"), keycheck:false},
+		{id:"new-linear", category:"Create & Web Shortcuts", title:"Add an issue to Linear", desc:"Create a new issue in Linear", type:"action", action:"url", url:"https://linear.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-linear.png"), keycheck:false},
+		{id:"new-wip", category:"Create & Web Shortcuts", title:"Add a task to WIP", desc:"Create a new task in WIP", type:"action", action:"url", url:"https://todo.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-wip.png"), keycheck:false},
+		{id:"new-calendar", category:"Create & Web Shortcuts", title:"Create an event", desc:"Add an event to Google Calendar", type:"action", action:"url", url:"https://cal.new", emoji:false, favIconUrl:chrome.runtime.getURL("assets/logo-calendar.png"), keycheck:false},
+		{id:"new-keep", category:"Create & Web Shortcuts", title:"Add a note", desc:"Add a note to Google Keep", type:"action", action:"url", emoji:false, url:"https://note.new", favIconUrl:chrome.runtime.getURL("assets/logo-keep.png"), keycheck:false},
+		{id:"new-meet", category:"Create & Web Shortcuts", title:"New meeting", desc:"Start a Google Meet meeting", type:"action", action:"url", emoji:false, url:"https://meet.new", favIconUrl:chrome.runtime.getURL("assets/logo-meet.png"), keycheck:false},
+		{id:"browsing-history", category:"Browser & Tools", title:"Browsing history", desc:"Browse through your browsing history", type:"action", action:"history", emoji:true, emojiChar:"🗂", keycheck:true, keys:['⌘','Y']},
+		{id:"incognito", category:"Tabs & Navigation", title:"Incognito mode", desc:"Open an incognito window", type:"action", action:"incognito", emoji:true, emojiChar:"🕵️", keycheck:true, keys:['⌘','⇧', 'N']},
+		{id:"downloads", category:"Browser & Tools", title:"Downloads", desc:"Browse through your downloads", type:"action", action:"downloads", emoji:true, emojiChar:"📦", keycheck:true, keys:['⌘','⇧', 'J']},
+		{id:"extensions", category:"Browser & Tools", title:"Extensions", desc:"Manage your Chrome Extensions", type:"action", action:"extensions", emoji:true, emojiChar:"🧩", keycheck:false, keys:['⌘','D']},
+		{id:"browser-settings", category:"Browser & Tools", title:"Chrome settings", desc:"Open the Chrome settings", type:"action", action:"settings", emoji:true, emojiChar:"⚙️", keycheck:true, keys:['⌘',',']},
+		{id:"scroll-bottom", category:"Tabs & Navigation", title:"Scroll to bottom", desc:"Scroll to the bottom of the page", type:"action", action:"scroll-bottom", emoji:true, emojiChar:"👇", keycheck:true, keys:['⌘','↓']},
+		{id:"scroll-top", category:"Tabs & Navigation", title:"Scroll to top", desc:"Scroll to the top of the page", type:"action", action:"scroll-top", emoji:true, emojiChar:"👆", keycheck:true, keys:['⌘','↑']},
+		{id:"go-back", category:"Tabs & Navigation", title:"Go back", desc:"Go back in history for the current tab", type:"action", action:"go-back", emoji:true, emojiChar:"👈",  keycheck:true, keys:['⌘','←']},
+		{id:"go-forward", category:"Tabs & Navigation", title:"Go forward", desc:"Go forward in history for the current tab", type:"action", action:"go-forward", emoji:true, emojiChar:"👉", keycheck:true, keys:['⌘','→']},
+		{id:"duplicate-tab", category:"Tabs & Navigation", title:"Duplicate tab", desc:"Make a copy of the current tab", type:"action", action:"duplicate-tab", emoji:true, emojiChar:"📋", keycheck:true, keys:['⌥','⇧', 'D']},
+		{id:"close-tab", category:"Tabs & Navigation", title:"Close tab", desc:"Close the current tab", type:"action", action:"close-tab", emoji:true, emojiChar:"🗑", keycheck:true, keys:['⌘','W']},
+		{id:"close-window", category:"Tabs & Navigation", title:"Close window", desc:"Close the current window", type:"action", action:"close-window", emoji:true, emojiChar:"💥", keycheck:true, keys:['⌘','⇧', 'W']},
+		{id:"manage-data", category:"Privacy & Data", title:"Manage browsing data", desc:"Manage your browsing data", type:"action", action:"manage-data", emoji:true, emojiChar:"🔬", keycheck:true, keys:['⌘','⇧', 'Delete']},
+		{id:"remove-all", category:"Privacy & Data", title:"Clear all browsing data", desc:"Clear all of your browsing data", type:"action", action:"remove-all", emoji:true, emojiChar:"🧹", keycheck:false, keys:['⌘','D']},
+		{id:"remove-history", category:"Privacy & Data", title:"Clear browsing history", desc:"Clear all of your browsing history", type:"action", action:"remove-history", emoji:true, emojiChar:"🗂", keycheck:false, keys:['⌘','D']},
+		{id:"remove-cookies", category:"Privacy & Data", title:"Clear cookies", desc:"Clear all cookies", type:"action", action:"remove-cookies", emoji:true, emojiChar:"🍪", keycheck:false, keys:['⌘','D']},
+		{id:"remove-cache", category:"Privacy & Data", title:"Clear cache", desc:"Clear the cache", type:"action", action:"remove-cache", emoji:true, emojiChar:"🗄", keycheck:false, keys:['⌘','D']},
+		{id:"remove-local-storage", category:"Privacy & Data", title:"Clear local storage", desc:"Clear the local storage", type:"action", action:"remove-local-storage", emoji:true, emojiChar:"📦", keycheck:false, keys:['⌘','D']},
+		{id:"remove-passwords", category:"Privacy & Data", title:"Clear passwords", desc:"Clear all saved passwords", type:"action", action:"remove-passwords", emoji:true, emojiChar:"🔑", keycheck:false, keys:['⌘','D']},
+	];
+
+	if (!isMac) {
+		for (const action of defaultActions) {
+			switch (action.action) {
+				case "reload":
+					action.keys = ['F5'];
+					break;
+				case "fullscreen":
+					action.keys = ['F11'];
+					break;
+				case "downloads":
+					action.keys = ['Ctrl', 'J'];
+					break;
+				case "settings":
+					action.keycheck = false;
+					break;
+				case "history":
+					action.keys = ['Ctrl', 'H'];
+					break;
+				case "go-back":
+					action.keys = ['Alt','←'];
+					break;
+				case "go-forward":
+					action.keys = ['Alt','→'];
+					break;
+				case "scroll-top":
+					action.keys = ['Home'];
+					break;
+				case "scroll-bottom":
+					action.keys = ['End'];
+					break;
+			}
+			for (const key in action.keys) {
+				if (action.keys[key] === "⌘") {
+					action.keys[key] = "Ctrl";
+				} else if (action.keys[key] === "⌥") {
+					action.keys[key] = "Alt";
 				}
-				for (const key in action.keys) {
-					if (action.keys[key] === "⌘") {
-						action.keys[key] = "Ctrl";
-					} else if (action.keys[key] === "⌥") {
-						action.keys[key] = "Alt";
-					}
-				};
-			};
+			}
 		}
-	});
-}
+	}
+	return defaultActions;
+};
 
 // Open on install
 chrome.runtime.onInstalled.addListener((object) => {
@@ -131,13 +162,13 @@ chrome.runtime.onInstalled.addListener((object) => {
       chrome.scripting.executeScript({
         target: { tabId: tab.id },
         files: [scripts[i]],
-      });
+      }).catch(() => {});
     }
 
     chrome.scripting.insertCSS({
       target: { tabId: tab.id },
       files: [manifest.content_scripts[0].css[0]],
-    });
+    }).catch(() => {});
   };
 
   // Get all windows
@@ -157,7 +188,7 @@ chrome.runtime.onInstalled.addListener((object) => {
 
         for (let j = 0; j < t; j++) {
           currentTab = currentWindow.tabs[j];
-					if (!currentTab.url.includes("chrome://") && !currentTab.url.includes("chrome-extension://") && !currentTab.url.includes("chrome.google.com")) {
+					if (currentTab.url && /^https?:\/\//i.test(currentTab.url) && !currentTab.url.includes("chrome.google.com") && !currentTab.url.includes("chromewebstore.google.com")) {
           	injectIntoTab(currentTab);
 					}
         }
@@ -172,15 +203,18 @@ chrome.runtime.onInstalled.addListener((object) => {
 
 // Check when the extension button is clicked
 chrome.action.onClicked.addListener((tab) => {
-	chrome.tabs.sendMessage(tab.id, {request: "open-omni"});
+	if (tab && tab.id) {
+		chrome.tabs.sendMessage(tab.id, {request: "open-omni"}).catch(() => {});
+	}
 });
 
 // Listen for the open omni shortcut
 chrome.commands.onCommand.addListener((command) => {
 	if (command === "open-omni") {
 		getCurrentTab().then((response) => {
-			if (!response.url.includes("chrome://") && !response.url.includes("chrome.google.com")) {
-				chrome.tabs.sendMessage(response.id, {request: "open-omni"});
+			if (!response) return;
+			if (response.url && !response.url.includes("chrome://") && !response.url.includes("chrome.google.com") && !response.url.includes("chromewebstore.google.com")) {
+				chrome.tabs.sendMessage(response.id, {request: "open-omni"}).catch(() => {});
 			} else {
 				chrome.tabs.create({
 					url: "./newtab.html"	
@@ -211,50 +245,87 @@ function restoreNewTab() {
 	})
 }
 
-const resetOmni = () => {
-	clearActions();
-	getTabs();
-	getBookmarks();
-	var search = [
-		{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
-		{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
-	];
-	actions = search.concat(actions);
-}
-
-// Check if tabs have changed and actions need to be fetched again
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => resetOmni());
-chrome.tabs.onCreated.addListener((tab) => resetOmni());
-chrome.tabs.onRemoved.addListener((tabId, changeInfo) => resetOmni());
-
-// Get tabs to populate in the actions
-const getTabs = () => {
+const getTabsList = () => new Promise((resolve) => {
 	chrome.tabs.query({}, (tabs) => {
-		tabs.forEach((tab) => {
+		const mapped = (tabs || []).map((tab) => {
 			tab.desc = "Chrome tab";
 			tab.keycheck = false;
 			tab.action = "switch-tab";
 			tab.type = "tab";
-		})
-		actions = tabs.concat(actions);
+			return tab;
+		});
+		resolve(mapped);
 	});
-}
+});
 
-// Get bookmarks to populate in the actions
-const getBookmarks = () => {
+const getBookmarksList = () => new Promise((resolve) => {
+	const list = [];
 	const process_bookmark = (bookmarks) => {
-		for (const bookmark of bookmarks) {	
+		for (const bookmark of bookmarks || []) {
 			if (bookmark.url) {
-				actions.push({title:bookmark.title, desc:"Bookmark", id:bookmark.id, url:bookmark.url, type:"bookmark", action:"bookmark", emoji:true, emojiChar:"⭐️", keycheck:false})
+				list.push({title:bookmark.title || bookmark.url, desc:"Bookmark", id:bookmark.id, url:bookmark.url, type:"bookmark", action:"bookmark", emoji:true, emojiChar:"⭐️", keycheck:false});
 			}
 			if (bookmark.children) {
 				process_bookmark(bookmark.children);
 			}
 		}
-	}
+	};
+	chrome.bookmarks.getRecent(100, (bookmarks) => {
+		process_bookmark(bookmarks);
+		resolve(list);
+	});
+});
 
-	chrome.bookmarks.getRecent(100, process_bookmark);
-}
+const getHistoryList = () => new Promise((resolve) => {
+	chrome.history.search({ text: "", maxResults: 150, startTime: 0 }, (items) => {
+		const seen = new Set();
+		const list = [];
+		for (const item of items || []) {
+			if (!item.url || seen.has(item.url)) continue;
+			seen.add(item.url);
+			const host = getHostname(item.url);
+			list.push({
+				title: item.title || host || item.url,
+				desc: host ? "History · " + host : item.url,
+				id: item.id,
+				url: item.url,
+				type: "history",
+				action: "history-item",
+				emoji: true,
+				emojiChar: "🏛",
+				keycheck: false
+			});
+		}
+		resolve(list);
+	});
+});
+
+const buildActions = async () => {
+	const settings = await getSettings();
+	const disabledSet = new Set(Array.isArray(settings.disabledActions) ? settings.disabledActions : []);
+	const [tabs, rawDefaultActions, bookmarks, history] = await Promise.all([
+		settings.showTabs ? getTabsList() : Promise.resolve([]),
+		settings.showActions ? getDefaultActions() : Promise.resolve([]),
+		settings.showBookmarks ? getBookmarksList() : Promise.resolve([]),
+		settings.showHistory ? getHistoryList() : Promise.resolve([])
+	]);
+	const defaultActions = rawDefaultActions.filter((item) => !item.id || !disabledSet.has(item.id));
+	const search = settings.showSearch ? [
+		{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
+		{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
+	] : [];
+	actions = tabs.concat(defaultActions, bookmarks, history, search);
+	return { actions, settings };
+};
+
+const resetOmni = () => {
+	buildActions().catch(() => {});
+};
+
+// Check if tabs have changed and actions need to be fetched again
+chrome.tabs.onUpdated.addListener(() => resetOmni());
+chrome.tabs.onCreated.addListener(() => resetOmni());
+chrome.tabs.onRemoved.addListener(() => resetOmni());
 
 // Lots of different actions
 const switchTab = (tab) => {
@@ -360,8 +431,30 @@ const removeBookmark = (bookmark) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 	switch (message.request) {
 		case "get-actions":
-			resetOmni();
-			sendResponse({actions: actions});
+			buildActions().then((payload) => {
+				sendResponse(payload);
+			}).catch(() => {
+				sendResponse({ actions: actions, settings: DEFAULT_SETTINGS });
+			});
+			return true;
+		case "get-action-catalog":
+			getDefaultActions().then((list) => {
+				const catalog = list.map((a) => ({
+					id: a.id,
+					category: a.category || "Other",
+					title: a.id === "pin-tab" ? "Pin / Unpin tab" : a.id === "mute-tab" ? "Mute / Unmute tab" : a.title,
+					desc: a.desc,
+					emoji: Boolean(a.emoji),
+					emojiChar: a.emojiChar || "",
+					favIconUrl: a.favIconUrl || ""
+				}));
+				sendResponse({ catalog });
+			}).catch(() => {
+				sendResponse({ catalog: [] });
+			});
+			return true;
+		case "omni-settings":
+			chrome.runtime.openOptionsPage();
 			break;
 		case "switch-tab":
 			switchTab(message.tab);
@@ -430,42 +523,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			closeCurrentTab();
 			break;
 		case "search-history":
-			chrome.history.search({text:message.query, maxResults:0, startTime:0}).then((data) => {
-				data.forEach((action, index) => {
-					action.type = "history";
-					action.emoji = true;
-					action.emojiChar = "🏛";
-					action.action = "history";
-					action.keyCheck = false;
-				});
-				sendResponse({history:data});
-			})
+			chrome.history.search({text:message.query || "", maxResults:message.maxResults || 0, startTime:0}).then((data) => {
+				const seen = new Set();
+				const list = [];
+				for (const item of data || []) {
+					if (!item.url || seen.has(item.url)) continue;
+					seen.add(item.url);
+					const host = getHostname(item.url);
+					list.push({
+						title: item.title || host || item.url,
+						desc: host ? "History · " + host : item.url,
+						id: item.id,
+						url: item.url,
+						type: "history",
+						action: "history-item",
+						emoji: true,
+						emojiChar: "🏛",
+						keycheck: false
+					});
+				}
+				sendResponse({history:list});
+			});
 			return true;
 		case "search-bookmarks":
+			if (!message.query) {
+				getBookmarksList().then((data) => sendResponse({ bookmarks: data }));
+				return true;
+			}
 			chrome.bookmarks.search({query:message.query}).then((data) => {
-				// The index property of the bookmark appears to be causing issues, iterating separately...
-				data.filter(x => x.index == 0).forEach((action, index) => {
-					if (!action.url) {
-						data.splice(index, 1);
-					}
+				const filtered = (data || []).filter(x => Boolean(x.url)).map((action) => {
 					action.type = "bookmark";
 					action.emoji = true;
 					action.emojiChar = "⭐️";
 					action.action = "bookmark";
 					action.keyCheck = false;
-				})
-				data.forEach((action, index) => {
-					if (!action.url) {
-						data.splice(index, 1);
-					}
-					action.type = "bookmark";
-					action.emoji = true;
-					action.emojiChar = "⭐️";
-					action.action = "bookmark";
-					action.keyCheck = false;
-				})
-				sendResponse({bookmarks:data});
-			})
+					return action;
+				});
+				sendResponse({bookmarks:filtered});
+			});
 			return true;
 		case "remove":
 			if (message.type == "bookmark") {
@@ -474,10 +569,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 				closeTab(message.action);
 			}
 			break;
+		case "open-url-new-tab":
+			if (message.url) {
+				chrome.tabs.create({ url: message.url });
+			}
+			break;
 		case "search":
-			chrome.search.query(
-				{text:message.query}
-			)
+			chrome.search.query({
+				text: message.query,
+				disposition: message.newTab ? "NEW_TAB" : "CURRENT_TAB"
+			});
 			break;
 		case "restore-new-tab":
 			restoreNewTab();

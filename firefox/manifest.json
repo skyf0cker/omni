@@ -33,12 +33,16 @@
 				"<all_urls>"
 			],
 			"run_at": "document_end",
-			"js": ["focus.js", "jquery.js", "content.js", "virtualized-list.min.js"],
+			"js": ["focus.js", "content.js", "virtualized-list.min.js"],
 			"css": ["content.css"]
 		}
 	],
 	"web_accessible_resources": ["content.html", "newtab.html", "assets/*", "popup.css", "popup.js"],
+	"options_ui": {
+		"page": "options.html",
+		"open_in_tab": true
+	},
 	"permissions": [
-		"tabs", "activeTab", "bookmarks", "browsingData", "history", "search"
+		"tabs", "activeTab", "bookmarks", "browsingData", "history", "search", "storage"
 	]
 }
