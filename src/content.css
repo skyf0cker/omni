@@ -9,7 +9,8 @@
 
 /* Liquid Glass Design Tokens — Light (Default) */
 .omni-extension,
-#omni-extension-toast {
+#omni-extension-toast,
+.omni-extension-toast {
 	--omni-font: "Paper Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 	--omni-shell-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(246, 249, 255, 0.60) 52%, rgba(255, 255, 255, 0.70) 100%);
 	--omni-shell-border: rgba(255, 255, 255, 0.84);
@@ -55,7 +56,8 @@
 /* Liquid Glass Design Tokens — Dark */
 @media (prefers-color-scheme: dark) {
 	.omni-extension,
-	#omni-extension-toast {
+	#omni-extension-toast,
+	.omni-extension-toast {
 		--omni-shell-bg: linear-gradient(155deg, rgba(38, 43, 58, 0.74) 0%, rgba(20, 24, 34, 0.64) 55%, rgba(28, 33, 46, 0.70) 100%);
 		--omni-shell-border: rgba(255, 255, 255, 0.22);
 		--omni-shell-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 0 rgba(255, 255, 255, 0.06), 0 36px 80px -16px rgba(0, 0, 0, 0.65), 0 12px 28px -8px rgba(0, 0, 0, 0.38);
@@ -125,26 +127,57 @@
 .omni-extension,
 .omni-extension *,
 #omni-extension-toast,
-#omni-extension-toast * {
+#omni-extension-toast *,
+.omni-extension-toast,
+.omni-extension-toast * {
 	box-sizing: border-box;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 }
 
-.omni-extension {
+.omni-extension,
+#omni-extension.omni-extension {
 	font-family: var(--omni-font) !important;
-	position: fixed;
-	inset: 0;
-	z-index: 2147483646;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	pointer-events: auto;
-	visibility: visible;
-	opacity: 1;
+	font-size: 14px;
+	line-height: normal;
+	letter-spacing: normal;
+	text-align: left;
+	position: fixed !important;
+	inset: 0 !important;
+	width: 100vw !important;
+	height: 100vh !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	background: transparent !important;
+	overflow: visible !important;
+	max-width: none !important;
+	max-height: none !important;
+	z-index: 2147483647 !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	isolation: isolate;
+	transform: none !important;
+	clip: auto !important;
+	clip-path: none !important;
+	filter: none !important;
 	transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+#omni-extension.omni-extension[popover]::backdrop {
+	display: none !important;
+	background: transparent !important;
+}
+
+.omni-extension:not(.omni-closing),
+#omni-extension.omni-extension:not(.omni-closing) {
+	pointer-events: auto !important;
+	visibility: visible !important;
+	opacity: 1 !important;
+}
+
+#omni-extension.omni-extension.omni-closing,
 .omni-closing {
 	pointer-events: none !important;
 	visibility: hidden !important;
@@ -566,12 +599,13 @@
 }
 
 /* Floating Liquid Glass Toast */
-#omni-extension-toast {
-	display: inline-flex;
+#omni-extension-toast,
+.omni-extension-toast {
+	display: inline-flex !important;
 	flex-direction: row;
 	align-items: center;
 	gap: 9px;
-	position: fixed;
+	position: fixed !important;
 	bottom: 14px;
 	left: 50%;
 	transform: translateX(-50%) translateY(10px) scale(0.96);
@@ -594,10 +628,11 @@
 	opacity: 0;
 	pointer-events: none;
 	transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, visibility 0.2s ease;
-	z-index: 2147483647;
+	z-index: 2147483647 !important;
 }
 
-#omni-extension-toast .omni-toast-icon {
+#omni-extension-toast .omni-toast-icon,
+.omni-extension-toast .omni-toast-icon {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -610,13 +645,15 @@
 	flex-shrink: 0;
 }
 
-#omni-extension-toast .omni-toast-icon svg {
+#omni-extension-toast .omni-toast-icon svg,
+.omni-extension-toast .omni-toast-icon svg {
 	display: block;
 	width: 12px;
 	height: 12px;
 }
 
-#omni-extension-toast .omni-toast-text {
+#omni-extension-toast .omni-toast-text,
+.omni-extension-toast .omni-toast-text {
 	color: var(--omni-text);
 	font-family: var(--omni-font) !important;
 	white-space: nowrap;
@@ -624,7 +661,8 @@
 	text-overflow: ellipsis;
 }
 
-#omni-extension-toast.omni-show-toast {
+#omni-extension-toast.omni-show-toast,
+.omni-extension-toast.omni-show-toast {
 	transform: translateX(-50%) translateY(0) scale(1);
 	opacity: 1 !important;
 	visibility: visible !important;

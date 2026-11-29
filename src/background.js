@@ -149,48 +149,107 @@ const getDefaultActions = async () => {
 	return defaultActions;
 };
 
+const isRestrictedUrl = (url) => {
+	if (!url || typeof url !== "string") {
+		return true;
+	}
+	const lower = url.toLowerCase();
+	if (
+		lower.startsWith("chrome://") ||
+		lower.startsWith("edge://") ||
+		lower.startsWith("about:") ||
+		lower.startsWith("chrome-extension://") ||
+		lower.startsWith("devtools://") ||
+		lower.startsWith("view-source:")
+	) {
+		return true;
+	}
+	try {
+		const parsed = new URL(url);
+		const host = parsed.hostname.toLowerCase();
+		if (host === "chrome.google.com" || host === "chromewebstore.google.com") {
+			return true;
+		}
+	} catch (e) {
+		return true;
+	}
+	return false;
+};
+
+const isOwnNewTabUrl = (url) => {
+	if (!url || typeof url !== "string") {
+		return false;
+	}
+	try {
+		return url === chrome.runtime.getURL("newtab.html");
+	} catch (e) {
+		return false;
+	}
+};
+
+const injectOmniIntoTab = async (tabId) => {
+	const manifest = chrome.runtime.getManifest();
+	const contentScript = manifest.content_scripts && manifest.content_scripts[0];
+	if (!contentScript) {
+		return;
+	}
+	const cssFiles = Array.isArray(contentScript.css) ? contentScript.css : [];
+	const jsFiles = Array.isArray(contentScript.js) ? contentScript.js : [];
+
+	if (cssFiles.length) {
+		await chrome.scripting.insertCSS({
+			target: { tabId },
+			files: cssFiles,
+		});
+	}
+	if (jsFiles.length) {
+		await chrome.scripting.executeScript({
+			target: { tabId },
+			files: jsFiles,
+		});
+	}
+};
+
+const openOmniInTab = async (tab) => {
+	if (!tab || typeof tab.id !== "number") {
+		return;
+	}
+	try {
+		await chrome.tabs.sendMessage(tab.id, { request: "open-omni" });
+		return;
+	} catch (err) {
+		// Content script may not be injected yet (e.g. pre-existing tab or reloaded extension)
+	}
+	if (isRestrictedUrl(tab.url)) {
+		return;
+	}
+	try {
+		await injectOmniIntoTab(tab.id);
+		await chrome.tabs.sendMessage(tab.id, { request: "open-omni" });
+	} catch (err) {
+		// Ignore restricted or closed tabs
+	}
+};
+
 // Open on install
 chrome.runtime.onInstalled.addListener((object) => {
-  // Inject Omni on install
-  const manifest = chrome.runtime.getManifest();
-
-  const injectIntoTab = (tab) => {
-    const scripts = manifest.content_scripts[0].js;
-    const s = scripts.length;
-
-    for (let i = 0; i < s; i++) {
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: [scripts[i]],
-      }).catch(() => {});
-    }
-
-    chrome.scripting.insertCSS({
-      target: { tabId: tab.id },
-      files: [manifest.content_scripts[0].css[0]],
-    }).catch(() => {});
-  };
-
-  // Get all windows
+  // Get all windows and inject Omni atomically in manifest script order
   chrome.windows.getAll(
     {
       populate: true,
     },
     (windows) => {
-      let currentWindow;
-      const w = windows.length;
-
-      for (let i = 0; i < w; i++) {
-        currentWindow = windows[i];
-
-        let currentTab;
-        const t = currentWindow.tabs.length;
-
-        for (let j = 0; j < t; j++) {
-          currentTab = currentWindow.tabs[j];
-					if (currentTab.url && /^https?:\/\//i.test(currentTab.url) && !currentTab.url.includes("chrome.google.com") && !currentTab.url.includes("chromewebstore.google.com")) {
-          	injectIntoTab(currentTab);
-					}
+      for (const currentWindow of windows || []) {
+        for (const currentTab of currentWindow.tabs || []) {
+          if (
+            currentTab &&
+            typeof currentTab.id === "number" &&
+            currentTab.url &&
+            /^https?:\/\//i.test(currentTab.url) &&
+            !isRestrictedUrl(currentTab.url)
+          ) {
+            injectOmniIntoTab(currentTab.id).catch(() => {});
+          }
         }
       }
     }
@@ -203,9 +262,7 @@ chrome.runtime.onInstalled.addListener((object) => {
 
 // Check when the extension button is clicked
 chrome.action.onClicked.addListener((tab) => {
-	if (tab && tab.id) {
-		chrome.tabs.sendMessage(tab.id, {request: "open-omni"}).catch(() => {});
-	}
+	openOmniInTab(tab).catch(() => {});
 });
 
 // Listen for the open omni shortcut
@@ -213,17 +270,17 @@ chrome.commands.onCommand.addListener((command) => {
 	if (command === "open-omni") {
 		getCurrentTab().then((response) => {
 			if (!response) return;
-			if (response.url && !response.url.includes("chrome://") && !response.url.includes("chrome.google.com") && !response.url.includes("chromewebstore.google.com")) {
-				chrome.tabs.sendMessage(response.id, {request: "open-omni"}).catch(() => {});
+			if (!isRestrictedUrl(response.url) || isOwnNewTabUrl(response.url)) {
+				openOmniInTab(response).catch(() => {});
 			} else {
 				chrome.tabs.create({
-					url: "./newtab.html"	
+					url: "./newtab.html"
 				}).then(() => {
 					newtaburl = response.url;
 					chrome.tabs.remove(response.id);
-				})
+				}).catch(() => {});
 			}
-		});
+		}).catch(() => {});
 	}
 });
 
@@ -585,8 +642,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			break;
 		case "close-omni":
 			getCurrentTab().then((response) => {
-				chrome.tabs.sendMessage(response.id, {request: "close-omni"});
-			});
+				if (response && typeof response.id === "number") {
+					chrome.tabs.sendMessage(response.id, {request: "close-omni"}).catch(() => {});
+				}
+			}).catch(() => {});
 			break;
 		}
 });
