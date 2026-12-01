@@ -10,19 +10,58 @@ const DEFAULT_SETTINGS = {
 	disabledActions: []
 };
 
-const getSettings = () => new Promise((resolve) => {
+const BOOKMARKS_TTL_MS = 30000;
+const HISTORY_TTL_MS = 15000;
+
+let cachedSettings = null;
+let cachedBookmarks = null;
+let bookmarksFetchedAt = 0;
+let cachedHistory = null;
+let historyFetchedAt = 0;
+let cachedTabs = null;
+let tabsDirty = true;
+let cachedShortcut = null;
+let buildInFlight = null;
+
+const getSettings = (force) => new Promise((resolve) => {
+	if (!force && cachedSettings) {
+		resolve(cachedSettings);
+		return;
+	}
 	try {
 		chrome.storage.sync.get(DEFAULT_SETTINGS, (stored) => {
 			if (chrome.runtime.lastError) {
 				resolve(Object.assign({}, DEFAULT_SETTINGS));
 				return;
 			}
-			resolve(Object.assign({}, DEFAULT_SETTINGS, stored || {}));
+			cachedSettings = Object.assign({}, DEFAULT_SETTINGS, stored || {});
+			resolve(cachedSettings);
 		});
 	} catch (e) {
 		resolve(Object.assign({}, DEFAULT_SETTINGS));
 	}
 });
+
+const syncOpenShortcut = () => {
+	if (!chrome.commands || !chrome.commands.getAll) {
+		return;
+	}
+	try {
+		chrome.commands.getAll((commands) => {
+			if (chrome.runtime.lastError || !Array.isArray(commands)) {
+				return;
+			}
+			const cmd = commands.find((c) => c.name === "open-omni");
+			const shortcut = cmd && typeof cmd.shortcut === "string" ? cmd.shortcut : "";
+			if (shortcut !== cachedShortcut) {
+				cachedShortcut = shortcut;
+				try {
+					chrome.storage.local.set({ omniOpenShortcut: shortcut });
+				} catch (e) {}
+			}
+		});
+	} catch (e) {}
+};
 
 const getHostname = (url) => {
 	try {
@@ -32,10 +71,19 @@ const getHostname = (url) => {
 	}
 };
 
+// Get the current tab
+const getCurrentTab = async () => {
+	let [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+	if (!tab) {
+		[tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+	}
+	return tab;
+};
+
 // Build default browser actions
-const getDefaultActions = async () => {
-	const response = await getCurrentTab();
-	const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+const getDefaultActions = async (currentTab) => {
+	const response = currentTab || await getCurrentTab();
+	const isMac = typeof navigator !== "undefined" && navigator.platform && navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 	let muteaction = {id:"mute-tab", category:"Tabs & Navigation", title:"Mute tab", desc:"Mute the current tab", type:"action", action:"mute", emoji:true, emojiChar:"🔇", keycheck:true, keys:['⌥','⇧', 'M']};
 	let pinaction = {id:"pin-tab", category:"Tabs & Navigation", title:"Pin tab", desc:"Pin the current tab", type:"action", action:"pin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
 	if (response && response.mutedInfo && response.mutedInfo.muted) {
@@ -197,10 +245,14 @@ const injectOmniIntoTab = async (tabId) => {
 	const jsFiles = Array.isArray(contentScript.js) ? contentScript.js : [];
 
 	if (cssFiles.length) {
-		await chrome.scripting.insertCSS({
-			target: { tabId },
-			files: cssFiles,
-		});
+		try {
+			await chrome.scripting.insertCSS({
+				target: { tabId },
+				files: cssFiles,
+			});
+		} catch (e) {
+			// Shadow DOM has embedded styles; CSS insert failure must not block script injection
+		}
 	}
 	if (jsFiles.length) {
 		await chrome.scripting.executeScript({
@@ -210,13 +262,32 @@ const injectOmniIntoTab = async (tabId) => {
 	}
 };
 
+const buildOpenPayload = () => {
+	const payload = { request: "open-omni" };
+	if (actions.length > 0) {
+		payload.actions = actions;
+		payload.settings = cachedSettings || DEFAULT_SETTINGS;
+	}
+	if (cachedShortcut !== null) {
+		payload.shortcut = cachedShortcut;
+	}
+	return payload;
+};
+
+const sendOpenToTopFrame = async (tabId, payload) => {
+	const res = await chrome.tabs.sendMessage(tabId, payload, { frameId: 0 });
+	return Boolean(res && res.ok);
+};
+
 const openOmniInTab = async (tab) => {
 	if (!tab || typeof tab.id !== "number") {
 		return;
 	}
+	const payload = buildOpenPayload();
 	try {
-		await chrome.tabs.sendMessage(tab.id, { request: "open-omni" });
-		return;
+		if (await sendOpenToTopFrame(tab.id, payload)) {
+			return;
+		}
 	} catch (err) {
 		// Content script may not be injected yet (e.g. pre-existing tab or reloaded extension)
 	}
@@ -225,7 +296,7 @@ const openOmniInTab = async (tab) => {
 	}
 	try {
 		await injectOmniIntoTab(tab.id);
-		await chrome.tabs.sendMessage(tab.id, { request: "open-omni" });
+		await sendOpenToTopFrame(tab.id, payload);
 	} catch (err) {
 		// Ignore restricted or closed tabs
 	}
@@ -233,31 +304,30 @@ const openOmniInTab = async (tab) => {
 
 // Open on install
 chrome.runtime.onInstalled.addListener((object) => {
-  // Get all windows and inject Omni atomically in manifest script order
-  chrome.windows.getAll(
-    {
-      populate: true,
-    },
-    (windows) => {
-      for (const currentWindow of windows || []) {
-        for (const currentTab of currentWindow.tabs || []) {
-          if (
-            currentTab &&
-            typeof currentTab.id === "number" &&
-            currentTab.url &&
-            /^https?:\/\//i.test(currentTab.url) &&
-            !isRestrictedUrl(currentTab.url)
-          ) {
-            injectOmniIntoTab(currentTab.id).catch(() => {});
-          }
-        }
-      }
-    }
-  );
+	syncOpenShortcut();
+	chrome.windows.getAll({ populate: true }, (windows) => {
+		for (const currentWindow of windows || []) {
+			for (const currentTab of currentWindow.tabs || []) {
+				if (
+					currentTab &&
+					typeof currentTab.id === "number" &&
+					currentTab.url &&
+					/^https?:\/\//i.test(currentTab.url) &&
+					!isRestrictedUrl(currentTab.url)
+				) {
+					injectOmniIntoTab(currentTab.id).catch(() => {});
+				}
+			}
+		}
+	});
 
-  if (object.reason === "install") {
-    chrome.tabs.create({ url: "https://alyssax.com/omni/" });
-  }
+	if (object.reason === "install") {
+		chrome.tabs.create({ url: "https://alyssax.com/omni/" });
+	}
+});
+
+chrome.runtime.onStartup.addListener(() => {
+	syncOpenShortcut();
 });
 
 // Check when the extension button is clicked
@@ -266,60 +336,78 @@ chrome.action.onClicked.addListener((tab) => {
 });
 
 // Listen for the open omni shortcut
-chrome.commands.onCommand.addListener((command) => {
+chrome.commands.onCommand.addListener((command, tab) => {
 	if (command === "open-omni") {
-		getCurrentTab().then((response) => {
-			if (!response) return;
-			if (!isRestrictedUrl(response.url) || isOwnNewTabUrl(response.url)) {
-				openOmniInTab(response).catch(() => {});
+		const handleTab = (targetTab) => {
+			if (!targetTab) return;
+			if (!isRestrictedUrl(targetTab.url) || isOwnNewTabUrl(targetTab.url)) {
+				openOmniInTab(targetTab).catch(() => {});
 			} else {
 				chrome.tabs.create({
 					url: "./newtab.html"
 				}).then(() => {
-					newtaburl = response.url;
-					chrome.tabs.remove(response.id);
+					newtaburl = targetTab.url;
+					chrome.tabs.remove(targetTab.id);
 				}).catch(() => {});
 			}
-		}).catch(() => {});
+		};
+		if (tab && typeof tab.id === "number") {
+			handleTab(tab);
+		} else {
+			getCurrentTab().then(handleTab).catch(() => {});
+		}
+		syncOpenShortcut();
 	}
 });
-
-// Get the current tab
-const getCurrentTab = async () => {
-	const queryOptions = { active: true, currentWindow: true };
-	const [tab] = await chrome.tabs.query(queryOptions);
-	return tab;
-}
 
 // Restore the new tab page (workaround to show Omni in new tab page)
 function restoreNewTab() {
 	getCurrentTab().then((response) => {
+		if (!response) return;
 		chrome.tabs.create({
-			url: newtaburl
+			url: newtaburl || "chrome://newtab"
 		}).then(() => {
 			chrome.tabs.remove(response.id);
-		})
-	})
+		});
+	});
 }
 
-const getTabsList = () => new Promise((resolve) => {
+const getTabsList = (force) => new Promise((resolve) => {
+	if (!force && !tabsDirty && cachedTabs) {
+		resolve(cachedTabs);
+		return;
+	}
 	chrome.tabs.query({}, (tabs) => {
 		const mapped = (tabs || []).map((tab) => {
-			if (!tab.url && tab.pendingUrl) {
-				tab.url = tab.pendingUrl;
-			}
-			const host = getHostname(tab.url);
-			tab.desc = host ? "Chrome tab · " + host : "Chrome tab";
-			tab.keycheck = false;
-			tab.action = "switch-tab";
-			tab.type = "tab";
-			return tab;
+			const url = tab.url || tab.pendingUrl || "";
+			const host = getHostname(url);
+			return {
+				id: tab.id,
+				index: tab.index,
+				windowId: tab.windowId,
+				active: Boolean(tab.active),
+				pinned: Boolean(tab.pinned),
+				mutedInfo: tab.mutedInfo || null,
+				title: tab.title || host || url,
+				url: url,
+				favIconUrl: tab.favIconUrl || "",
+				desc: host ? "Chrome tab · " + host : "Chrome tab",
+				keycheck: false,
+				action: "switch-tab",
+				type: "tab"
+			};
 		});
+		cachedTabs = mapped;
+		tabsDirty = false;
 		resolve(mapped);
 	});
 });
 
-const getBookmarksList = () => new Promise((resolve) => {
+const getBookmarksList = (force) => new Promise((resolve) => {
+	if (!force && cachedBookmarks && Date.now() - bookmarksFetchedAt < BOOKMARKS_TTL_MS) {
+		resolve(cachedBookmarks);
+		return;
+	}
 	const list = [];
 	const process_bookmark = (bookmarks) => {
 		for (const bookmark of bookmarks || []) {
@@ -333,11 +421,17 @@ const getBookmarksList = () => new Promise((resolve) => {
 	};
 	chrome.bookmarks.getRecent(100, (bookmarks) => {
 		process_bookmark(bookmarks);
+		cachedBookmarks = list;
+		bookmarksFetchedAt = Date.now();
 		resolve(list);
 	});
 });
 
-const getHistoryList = () => new Promise((resolve) => {
+const getHistoryList = (force) => new Promise((resolve) => {
+	if (!force && cachedHistory && Date.now() - historyFetchedAt < HISTORY_TTL_MS) {
+		resolve(cachedHistory);
+		return;
+	}
 	chrome.history.search({ text: "", maxResults: 150, startTime: 0 }, (items) => {
 		const seen = new Set();
 		const list = [];
@@ -357,84 +451,130 @@ const getHistoryList = () => new Promise((resolve) => {
 				keycheck: false
 			});
 		}
+		cachedHistory = list;
+		historyFetchedAt = Date.now();
 		resolve(list);
 	});
 });
 
-const buildActions = async () => {
-	const settings = await getSettings();
-	const disabledSet = new Set(Array.isArray(settings.disabledActions) ? settings.disabledActions : []);
-	const [tabs, rawDefaultActions, bookmarks, history] = await Promise.all([
-		settings.showTabs ? getTabsList() : Promise.resolve([]),
-		settings.showActions ? getDefaultActions() : Promise.resolve([]),
-		settings.showBookmarks ? getBookmarksList() : Promise.resolve([]),
-		settings.showHistory ? getHistoryList() : Promise.resolve([])
-	]);
-	const defaultActions = rawDefaultActions.filter((item) => !item.id || !disabledSet.has(item.id));
-	const search = settings.showSearch ? [
-		{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
-		{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
-	] : [];
-	actions = tabs.concat(defaultActions, bookmarks, history, search);
-	return { actions, settings };
+const buildActions = async (senderTab) => {
+	if (buildInFlight) {
+		return buildInFlight;
+	}
+	buildInFlight = (async () => {
+		const settings = await getSettings();
+		const disabledSet = new Set(Array.isArray(settings.disabledActions) ? settings.disabledActions : []);
+		const [tabs, bookmarks, history] = await Promise.all([
+			settings.showTabs ? getTabsList() : Promise.resolve([]),
+			settings.showBookmarks ? getBookmarksList() : Promise.resolve([]),
+			settings.showHistory ? getHistoryList() : Promise.resolve([])
+		]);
+		const activeTab = senderTab || tabs.find((t) => t.active) || null;
+		const rawDefaultActions = settings.showActions ? await getDefaultActions(activeTab) : [];
+		const defaultActions = rawDefaultActions.filter((item) => !item.id || !disabledSet.has(item.id));
+		const search = settings.showSearch ? [
+			{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
+			{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
+		] : [];
+		actions = tabs.concat(defaultActions, bookmarks, history, search);
+		return { actions, settings, shortcut: cachedShortcut };
+	})();
+	try {
+		return await buildInFlight;
+	} finally {
+		buildInFlight = null;
+	}
 };
 
-const resetOmni = () => {
-	buildActions().catch(() => {});
-};
+// Lightweight cache invalidation (no background API storms on every tab event)
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+	if (
+		changeInfo &&
+		(changeInfo.title !== undefined ||
+			changeInfo.url !== undefined ||
+			changeInfo.favIconUrl !== undefined ||
+			changeInfo.pinned !== undefined ||
+			changeInfo.mutedInfo !== undefined ||
+			changeInfo.status === "complete")
+	) {
+		tabsDirty = true;
+	}
+});
+chrome.tabs.onCreated.addListener(() => { tabsDirty = true; });
+chrome.tabs.onRemoved.addListener(() => { tabsDirty = true; });
+chrome.tabs.onMoved.addListener(() => { tabsDirty = true; });
 
-// Check if tabs have changed and actions need to be fetched again
-chrome.tabs.onUpdated.addListener(() => resetOmni());
-chrome.tabs.onCreated.addListener(() => resetOmni());
-chrome.tabs.onRemoved.addListener(() => resetOmni());
+if (chrome.bookmarks) {
+	const invalidateBookmarks = () => { cachedBookmarks = null; bookmarksFetchedAt = 0; };
+	chrome.bookmarks.onCreated.addListener(invalidateBookmarks);
+	chrome.bookmarks.onRemoved.addListener(invalidateBookmarks);
+	chrome.bookmarks.onChanged.addListener(invalidateBookmarks);
+	chrome.bookmarks.onMoved.addListener(invalidateBookmarks);
+}
+
+if (chrome.storage && chrome.storage.onChanged) {
+	chrome.storage.onChanged.addListener((changes, area) => {
+		if (area === "sync") {
+			cachedSettings = null;
+		}
+	});
+}
 
 // Lots of different actions
 const switchTab = (tab) => {
-	chrome.tabs.highlight({
-		tabs: tab.index,
-		windowId: tab.windowId
-	})
-	chrome.windows.update(
-		tab.windowId,
-		{ focused: true }
-	)
-}
+	if (tab && typeof tab.id === "number") {
+		chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+	} else if (tab) {
+		chrome.tabs.highlight({
+			tabs: tab.index,
+			windowId: tab.windowId
+		});
+	}
+	if (tab && typeof tab.windowId === "number") {
+		chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+	}
+};
 const goBack = (tab) => {
-	chrome.tabs.goBack({
-		tabs: tab.index
-	})
-}
+	if (tab && typeof tab.id === "number") {
+		chrome.tabs.goBack(tab.id).catch(() => {});
+	} else {
+		chrome.tabs.goBack().catch(() => {});
+	}
+};
 const goForward = (tab) => {
-	chrome.tabs.goForward({
-		tabs: tab.index
-	})
-}
-const duplicateTab = (tab) => {
+	if (tab && typeof tab.id === "number") {
+		chrome.tabs.goForward(tab.id).catch(() => {});
+	} else {
+		chrome.tabs.goForward().catch(() => {});
+	}
+};
+const duplicateTab = () => {
 	getCurrentTab().then((response) => {
-		chrome.tabs.duplicate(response.id);
-	})
-}
-const createBookmark = (tab) => {
+		if (response) chrome.tabs.duplicate(response.id);
+	});
+};
+const createBookmark = () => {
 	getCurrentTab().then((response) => {
+		if (!response) return;
 		chrome.bookmarks.create({
 			title: response.title,
 			url: response.url
 		});
-	})
-}
-const muteTab = (mute) =>{
-	getCurrentTab().then((response) => {
-		chrome.tabs.update(response.id, {"muted": mute})
 	});
-}
+};
+const muteTab = (mute) => {
+	getCurrentTab().then((response) => {
+		if (response) chrome.tabs.update(response.id, { muted: mute });
+	});
+};
 const reloadTab = () => {
 	chrome.tabs.reload();
-}
+};
 const pinTab = (pin) => {
 	getCurrentTab().then((response) => {
-		chrome.tabs.update(response.id, {"pinned": pin})
+		if (response) chrome.tabs.update(response.id, { pinned: pin });
 	});
-}
+};
 const clearAllData = () => {
 	chrome.browsingData.remove({
 		"since": (new Date()).getTime()
@@ -453,53 +593,60 @@ const clearAllData = () => {
 		"serviceWorkers": true,
 		"webSQL": true
 	});
-}
+};
 const clearBrowsingData = () => {
 	chrome.browsingData.removeHistory({"since": 0});
-}
-const clearCookies = () =>{
+};
+const clearCookies = () => {
 	chrome.browsingData.removeCookies({"since": 0});
-}
+};
 const clearCache = () => {
 	chrome.browsingData.removeCache({"since": 0});
-}
+};
 const clearLocalStorage = () => {
 	chrome.browsingData.removeLocalStorage({"since": 0});
-}
+};
 const clearPasswords = () => {
 	chrome.browsingData.removePasswords({"since": 0});
-}
+};
 const openChromeUrl = (url) => {
 	chrome.tabs.create({url: 'chrome://'+url+'/'});
-}
+};
 const openIncognito = () => {
 	chrome.windows.create({"incognito": true});
-}
+};
 const closeWindow = (id) => {
 	chrome.windows.remove(id);
-}
+};
 const closeTab = (tab) => {
-	chrome.tabs.remove(tab.id);
-}
+	if (tab && typeof tab.id === "number") {
+		chrome.tabs.remove(tab.id);
+	}
+};
 const closeCurrentTab = () => {
-	getCurrentTab().then(closeTab)
-}
+	getCurrentTab().then(closeTab);
+};
 const removeBookmark = (bookmark) => {
-	chrome.bookmarks.remove(bookmark.id);
-}
+	if (bookmark && bookmark.id) {
+		chrome.bookmarks.remove(bookmark.id);
+	}
+};
 
 // Receive messages from any tab
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 	switch (message.request) {
 		case "get-actions":
-			buildActions().then((payload) => {
+			if (cachedShortcut === null) {
+				syncOpenShortcut();
+			}
+			buildActions(sender && sender.tab ? sender.tab : null).then((payload) => {
 				sendResponse(payload);
 			}).catch(() => {
-				sendResponse({ actions: actions, settings: DEFAULT_SETTINGS });
+				sendResponse({ actions: actions, settings: cachedSettings || DEFAULT_SETTINGS, shortcut: cachedShortcut });
 			});
 			return true;
 		case "get-action-catalog":
-			getDefaultActions().then((list) => {
+			getDefaultActions(sender && sender.tab ? sender.tab : null).then((list) => {
 				const catalog = list.map((a) => ({
 					id: a.id,
 					category: a.category || "Other",
@@ -521,16 +668,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			switchTab(message.tab);
 			break;
 		case "go-back":
-			goBack(message.tab);
+			goBack(sender && sender.tab ? sender.tab : message.tab);
 			break;
 		case "go-forward":
-			goForward(message.tab);
+			goForward(sender && sender.tab ? sender.tab : message.tab);
 			break;
 		case "duplicate-tab":
-			duplicateTab(message.tab);
+			duplicateTab();
 			break;
 		case "create-bookmark":
-			createBookmark(message.tab);
+			createBookmark();
 			break;
 		case "mute":
 			muteTab(true);
@@ -564,7 +711,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			break;
 		case "remove-passwords":
 			clearPasswords();
-		case "history": // Fallthrough
+			break;
+		case "history":
 		case "downloads":
 		case "extensions":
 		case "settings":
@@ -578,7 +726,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			openIncognito();
 			break;
 		case "close-window":
-			closeWindow(sender.tab.windowId);
+			if (sender && sender.tab) closeWindow(sender.tab.windowId);
 			break;
 		case "close-tab":
 			closeCurrentTab();
@@ -608,7 +756,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			return true;
 		case "search-bookmarks":
 			if (!message.query) {
-				getBookmarksList().then((data) => sendResponse({ bookmarks: data }));
+				getBookmarksList(true).then((data) => sendResponse({ bookmarks: data }));
 				return true;
 			}
 			chrome.bookmarks.search({query:message.query}).then((data) => {
@@ -617,7 +765,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 					action.emoji = true;
 					action.emojiChar = "⭐️";
 					action.action = "bookmark";
-					action.keyCheck = false;
+					action.keycheck = false;
 					return action;
 				});
 				sendResponse({bookmarks:filtered});
@@ -647,12 +795,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 		case "close-omni":
 			getCurrentTab().then((response) => {
 				if (response && typeof response.id === "number") {
-					chrome.tabs.sendMessage(response.id, {request: "close-omni"}).catch(() => {});
+					chrome.tabs.sendMessage(response.id, {request: "close-omni"}, { frameId: 0 }).catch(() => {});
 				}
 			}).catch(() => {});
 			break;
-		}
+	}
 });
-
-// Get actions
-resetOmni();

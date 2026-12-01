@@ -32,8 +32,8 @@
 			"matches": [
 				"<all_urls>"
 			],
-			"run_at": "document_end",
-			"js": ["focus.js", "content.js", "virtualized-list.min.js"],
+			"run_at": "document_start",
+			"js": ["content.js"],
 			"css": ["content.css"]
 		}
 	],

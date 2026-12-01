@@ -10,14 +10,50 @@ const DEFAULT_SETTINGS = {
 	disabledActions: []
 };
 
-const getSettings = () => {
+const BOOKMARKS_TTL_MS = 30000;
+const HISTORY_TTL_MS = 15000;
+
+let cachedSettings = null;
+let cachedBookmarks = null;
+let bookmarksFetchedAt = 0;
+let cachedHistory = null;
+let historyFetchedAt = 0;
+let cachedTabs = null;
+let tabsDirty = true;
+let cachedShortcut = null;
+let buildInFlight = null;
+
+const getSettings = (force) => {
+	if (!force && cachedSettings) {
+		return Promise.resolve(cachedSettings);
+	}
 	try {
 		return browser.storage.sync.get(DEFAULT_SETTINGS)
-			.then((stored) => Object.assign({}, DEFAULT_SETTINGS, stored || {}))
+			.then((stored) => {
+				cachedSettings = Object.assign({}, DEFAULT_SETTINGS, stored || {});
+				return cachedSettings;
+			})
 			.catch(() => Object.assign({}, DEFAULT_SETTINGS));
 	} catch (e) {
 		return Promise.resolve(Object.assign({}, DEFAULT_SETTINGS));
 	}
+};
+
+const syncOpenShortcut = () => {
+	if (!browser.commands || !browser.commands.getAll) {
+		return;
+	}
+	try {
+		browser.commands.getAll().then((commands) => {
+			if (!Array.isArray(commands)) return;
+			const cmd = commands.find((c) => c.name === "open-omni");
+			const shortcut = cmd && typeof cmd.shortcut === "string" ? cmd.shortcut : "";
+			if (shortcut !== cachedShortcut) {
+				cachedShortcut = shortcut;
+				browser.storage.local.set({ omniOpenShortcut: shortcut }).catch(() => {});
+			}
+		}).catch(() => {});
+	} catch (e) {}
 };
 
 const getHostname = (url) => {
@@ -28,10 +64,17 @@ const getHostname = (url) => {
 	}
 };
 
-// Build default browser actions
-const getDefaultActions = async () => {
-	const response = await getCurrentTab();
-	const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+const getCurrentTab = async () => {
+	let [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+	if (!tab) {
+		[tab] = await browser.tabs.query({ active: true, currentWindow: true });
+	}
+	return tab;
+};
+
+const getDefaultActions = async (currentTab) => {
+	const response = currentTab || await getCurrentTab();
+	const isMac = typeof navigator !== "undefined" && navigator.platform && navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 	let muteaction = {id:"mute-tab", category:"Tabs & Navigation", title:"Mute tab", desc:"Mute the current tab", type:"action", action:"mute", emoji:true, emojiChar:"🔇", keycheck:true, keys:['⌥','⇧', 'M']};
 	let pinaction = {id:"pin-tab", category:"Tabs & Navigation", title:"Pin tab", desc:"Pin the current tab", type:"action", action:"pin", emoji:true, emojiChar:"📌", keycheck:true, keys:['⌥','⇧', 'P']};
 	if (response && response.mutedInfo && response.mutedInfo.muted) {
@@ -61,7 +104,7 @@ const getDefaultActions = async () => {
 		{id:"new-github-gist", category:"Create & Web Shortcuts", title:"New GitHub gist", desc:"Create a new GitHub gist", type:"action", action:"url", url:"https://gist.new", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-github.png"), keycheck:false},
 		{id:"new-codepen", category:"Create & Web Shortcuts", title:"New CodePen pen", desc:"Create a new CodePen pen", type:"action", action:"url", url:"https://pen.new", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-codepen.png"), keycheck:false},
 		{id:"new-excel", category:"Create & Web Shortcuts", title:"New Excel spreadsheet", desc:"Create a new Excel spreadsheet", type:"action", action:"url", url:"https://excel.new", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-excel.png"), keycheck:false},
-		{id:"new-powerpoint", category:"Create & Web Shortcuts", title:"New PowerPoint presentation", desc:"Create a new PowerPoint presentation", type:"action", url:"https://powerpoint.new", action:"url", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-powerpoint.png"), keycheck:false},
+		{id:"new-powerpoint", category:"Create & Web Shortcuts", title:"New PowerPoint presentation", desc:"Create a new PowerPoint presentation", type:"action", action:"url", url:"https://powerpoint.new", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-powerpoint.png"), keycheck:false},
 		{id:"new-word", category:"Create & Web Shortcuts", title:"New Word document", desc:"Create a new Word document", type:"action", action:"url", url:"https://word.new", emoji:false, favIconUrl:browser.runtime.getURL("assets/logo-word.png"), keycheck:false},
 		{id:"new-whiteboard", category:"Create & Web Shortcuts", title:"Create a whiteboard", desc:"Create a collaborative whiteboard", type:"action", action:"url", url:"https://whiteboard.new", emoji:true, emojiChar:"🧑‍🏫", keycheck:false},
 		{id:"new-recording", category:"Create & Web Shortcuts", title:"Record a video", desc:"Record and edit a video", type:"action", action:"url", url:"https://recording.new", emoji:true, emojiChar:"📹", keycheck:false},
@@ -84,8 +127,8 @@ const getDefaultActions = async () => {
 		{id:"browsing-history", category:"Browser & Tools", title:"Browsing history", desc:"Browse through your browsing history", type:"action", action:"history", emoji:true, emojiChar:"🗂", keycheck:true, keys:['⌘','Y']},
 		{id:"incognito", category:"Tabs & Navigation", title:"Incognito mode", desc:"Open an incognito window", type:"action", action:"incognito", emoji:true, emojiChar:"🕵️", keycheck:true, keys:['⌘','⇧', 'N']},
 		{id:"downloads", category:"Browser & Tools", title:"Downloads", desc:"Browse through your downloads", type:"action", action:"downloads", emoji:true, emojiChar:"📦", keycheck:true, keys:['⌘','⇧', 'J']},
-		{id:"extensions", category:"Browser & Tools", title:"Extensions", desc:"Manage your browser Extensions", type:"action", action:"extensions", emoji:true, emojiChar:"🧩", keycheck:false, keys:['⌘','D']},
-		{id:"browser-settings", category:"Browser & Tools", title:"browser settings", desc:"Open the browser settings", type:"action", action:"settings", emoji:true, emojiChar:"⚙️", keycheck:true, keys:['⌘',',']},
+		{id:"extensions", category:"Browser & Tools", title:"Extensions", desc:"Manage your Firefox Extensions", type:"action", action:"extensions", emoji:true, emojiChar:"🧩", keycheck:false, keys:['⌘','D']},
+		{id:"browser-settings", category:"Browser & Tools", title:"Firefox settings", desc:"Open the Firefox settings", type:"action", action:"settings", emoji:true, emojiChar:"⚙️", keycheck:true, keys:['⌘',',']},
 		{id:"scroll-bottom", category:"Tabs & Navigation", title:"Scroll to bottom", desc:"Scroll to the bottom of the page", type:"action", action:"scroll-bottom", emoji:true, emojiChar:"👇", keycheck:true, keys:['⌘','↓']},
 		{id:"scroll-top", category:"Tabs & Navigation", title:"Scroll to top", desc:"Scroll to the top of the page", type:"action", action:"scroll-top", emoji:true, emojiChar:"👆", keycheck:true, keys:['⌘','↑']},
 		{id:"go-back", category:"Tabs & Navigation", title:"Go back", desc:"Go back in history for the current tab", type:"action", action:"go-back", emoji:true, emojiChar:"👈",  keycheck:true, keys:['⌘','←']},
@@ -105,326 +148,372 @@ const getDefaultActions = async () => {
 	if (!isMac) {
 		for (const action of defaultActions) {
 			switch (action.action) {
-				case "reload":
-					action.keys = ['F5'];
-					break;
-				case "fullscreen":
-					action.keys = ['F11'];
-					break;
-				case "downloads":
-					action.keys = ['Ctrl', 'J'];
-					break;
-				case "settings":
-					action.keycheck = false;
-					break;
-				case "history":
-					action.keys = ['Ctrl', 'H'];
-					break;
-				case "go-back":
-					action.keys = ['Alt','←'];
-					break;
-				case "go-forward":
-					action.keys = ['Alt','→'];
-					break;
-				case "scroll-top":
-					action.keys = ['Home'];
-					break;
-				case "scroll-bottom":
-					action.keys = ['End'];
-					break;
+				case "reload": action.keys = ['F5']; break;
+				case "fullscreen": action.keys = ['F11']; break;
+				case "downloads": action.keys = ['Ctrl', 'J']; break;
+				case "settings": action.keycheck = false; break;
+				case "history": action.keys = ['Ctrl', 'H']; break;
+				case "go-back": action.keys = ['Alt','←']; break;
+				case "go-forward": action.keys = ['Alt','→']; break;
+				case "scroll-top": action.keys = ['Home']; break;
+				case "scroll-bottom": action.keys = ['End']; break;
 			}
 			for (const key in action.keys) {
-				if (action.keys[key] === "⌘") {
-					action.keys[key] = "Ctrl";
-				} else if (action.keys[key] === "⌥") {
-					action.keys[key] = "Alt";
-				}
+				if (action.keys[key] === "⌘") action.keys[key] = "Ctrl";
+				else if (action.keys[key] === "⌥") action.keys[key] = "Alt";
 			}
 		}
 	}
 	return defaultActions;
 };
 
-// Open on install
+const isRestrictedUrl = (url) => {
+	if (!url || typeof url !== "string") return true;
+	const lower = url.toLowerCase();
+	if (
+		lower.startsWith("about:") ||
+		lower.startsWith("moz-extension://") ||
+		lower.startsWith("chrome://") ||
+		lower.startsWith("browser://") ||
+		lower.startsWith("view-source:")
+	) {
+		return true;
+	}
+	try {
+		const host = new URL(url).hostname.toLowerCase();
+		if (host === "addons.mozilla.org") return true;
+	} catch (e) {
+		return true;
+	}
+	return false;
+};
+
+const isOwnNewTabUrl = (url) => {
+	if (!url || typeof url !== "string") return false;
+	try {
+		return url === browser.runtime.getURL("newtab.html");
+	} catch (e) {
+		return false;
+	}
+};
+
+const injectOmniIntoTab = async (tabId) => {
+	const manifest = browser.runtime.getManifest();
+	const contentScript = manifest.content_scripts && manifest.content_scripts[0];
+	if (!contentScript) return;
+	const cssFiles = Array.isArray(contentScript.css) ? contentScript.css : [];
+	const jsFiles = Array.isArray(contentScript.js) ? contentScript.js : [];
+	for (const file of cssFiles) {
+		try { await browser.tabs.insertCSS(tabId, { file }); } catch (e) {}
+	}
+	for (const file of jsFiles) {
+		await browser.tabs.executeScript(tabId, { file });
+	}
+};
+
+const buildOpenPayload = () => {
+	const payload = { request: "open-omni" };
+	if (actions.length > 0) {
+		payload.actions = actions;
+		payload.settings = cachedSettings || DEFAULT_SETTINGS;
+	}
+	if (cachedShortcut !== null) {
+		payload.shortcut = cachedShortcut;
+	}
+	return payload;
+};
+
+const openOmniInTab = async (tab) => {
+	if (!tab || typeof tab.id !== "number") return;
+	const payload = buildOpenPayload();
+	try {
+		const res = await browser.tabs.sendMessage(tab.id, payload, { frameId: 0 });
+		if (res && res.ok) return;
+	} catch (err) {}
+	if (isRestrictedUrl(tab.url)) return;
+	try {
+		await injectOmniIntoTab(tab.id);
+		await browser.tabs.sendMessage(tab.id, payload, { frameId: 0 });
+	} catch (err) {}
+};
+
 browser.runtime.onInstalled.addListener((object) => {
-  // Inject Omni on install
-  const manifest = browser.runtime.getManifest();
-
-  const injectIntoTab = (tab) => {
-    const scripts = manifest.content_scripts[0].js;
-    const s = scripts.length;
-
-    for (let i = 0; i < s; i++) {
-      browser.tabs.executeScript(tab.id, {
-        file: scripts[i]
-      });
-    }
-
-    browser.tabs.insertCSS(tab.id, {
-      file: manifest.content_scripts[0].css[0],
-    });
-  };
-
-  // Get all windows
-  browser.windows.getAll(
-    {
-      populate: true,
-    },
-    (windows) => {
-      let currentWindow;
-      const w = windows.length;
-
-      for (let i = 0; i < w; i++) {
-        currentWindow = windows[i];
-
-        let currentTab;
-        const t = currentWindow.tabs.length;
-
-        for (let j = 0; j < t; j++) {
-          currentTab = currentWindow.tabs[j];
-					if (!currentTab.url.includes("browser://") && !currentTab.url.includes("browser-extension://") && !currentTab.url.includes("browser.google.com")) {
-          	injectIntoTab(currentTab);
-					}
-        }
-      }
-    }
-  );
-
-  if (object.reason === "install") {
-    browser.tabs.create({ url: "https://github.com/alyssaxuu/omni" });
-  }
-});
-
-// Check when the extension button is clicked
-browser.browserAction.onClicked.addListener((tab) => {
-	browser.tabs.sendMessage(tab.id, {request: "open-omni"});
-});
-
-// Listen for the open omni shortcut
-browser.commands.onCommand.addListener((command) => {
-	if (command === "open-omni") {
-		getCurrentTab().then((response) => {
-			if (!response.url.includes("browser://") && !response.url.includes("browser.google.com")) {
-				browser.tabs.sendMessage(response.id, {request: "open-omni"});
-			} else {
-				browser.tabs.create({
-					url: "./newtab.html" 
-				}).then(() => {
-					newtaburl = response.url;
-					browser.tabs.remove(response.id);
-				})
-			}
-		});
-	}
-});
-
-// Get the current tab
-const getCurrentTab = async () => {
-	const queryOptions = { active: true, currentWindow: true };
-	const [tab] = await browser.tabs.query(queryOptions);
-	return tab;
-}
-
-// Restore the new tab page (workaround to show Omni in new tab page)
-function restoreNewTab() {
-	getCurrentTab().then((response) => {
-		browser.tabs.create({
-			url: newtaburl
-		}).then(() => {
-			browser.tabs.remove(response.id);
-		})
-	})
-}
-
-const getTabsList = () => browser.tabs.query({}).then((tabs) => (tabs || []).map((tab) => {
-	if (!tab.url && tab.pendingUrl) {
-		tab.url = tab.pendingUrl;
-	}
-	const host = getHostname(tab.url);
-	tab.desc = host ? "Firefox tab · " + host : "Firefox tab";
-	tab.keycheck = false;
-	tab.action = "switch-tab";
-	tab.type = "tab";
-	return tab;
-}));
-
-const getBookmarksList = () => browser.bookmarks.getRecent(100).then((bookmarks) => {
-	const list = [];
-	const process_bookmark = (nodes) => {
-		for (const bookmark of nodes || []) {
-			if (bookmark.url) {
-				list.push({title:bookmark.title || bookmark.url, desc:"Bookmark", id:bookmark.id, url:bookmark.url, type:"bookmark", action:"bookmark", emoji:true, emojiChar:"⭐️", keycheck:false});
-			}
-			if (bookmark.children) {
-				process_bookmark(bookmark.children);
+	syncOpenShortcut();
+	browser.windows.getAll({ populate: true }).then((windows) => {
+		for (const currentWindow of windows || []) {
+			for (const currentTab of currentWindow.tabs || []) {
+				if (currentTab && typeof currentTab.id === "number" && /^https?:\/\//i.test(currentTab.url || "") && !isRestrictedUrl(currentTab.url)) {
+					injectOmniIntoTab(currentTab.id).catch(() => {});
+				}
 			}
 		}
-	};
-	process_bookmark(bookmarks);
-	return list;
-});
+	}).catch(() => {});
 
-const getHistoryList = () => browser.history.search({ text: "", maxResults: 150, startTime: 0 }).then((items) => {
-	const seen = new Set();
-	const list = [];
-	for (const item of items || []) {
-		if (!item.url || seen.has(item.url)) continue;
-		seen.add(item.url);
-		const host = getHostname(item.url);
-		list.push({
-			title: item.title || host || item.url,
-			desc: host ? "History · " + host : item.url,
-			id: item.id,
-			url: item.url,
-			type: "history",
-			action: "history-item",
-			emoji: true,
-			emojiChar: "🏛",
-			keycheck: false
-		});
+	if (object.reason === "install") {
+		browser.tabs.create({ url: "https://github.com/alyssaxuu/omni" });
 	}
-	return list;
 });
 
-const buildActions = async () => {
-	const settings = await getSettings();
-	const disabledSet = new Set(Array.isArray(settings.disabledActions) ? settings.disabledActions : []);
-	const [tabs, rawDefaultActions, bookmarks, history] = await Promise.all([
-		settings.showTabs ? getTabsList() : Promise.resolve([]),
-		settings.showActions ? getDefaultActions() : Promise.resolve([]),
-		settings.showBookmarks ? getBookmarksList() : Promise.resolve([]),
-		settings.showHistory ? getHistoryList() : Promise.resolve([])
-	]);
-	const defaultActions = rawDefaultActions.filter((item) => !item.id || !disabledSet.has(item.id));
-	const search = settings.showSearch ? [
-		{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
-		{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
-	] : [];
-	actions = tabs.concat(defaultActions, bookmarks, history, search);
-	return { actions, settings };
-};
+browser.runtime.onStartup.addListener(() => {
+	syncOpenShortcut();
+});
 
-const resetOmni = () => {
-	buildActions().catch(() => {});
-};
+browser.browserAction.onClicked.addListener((tab) => {
+	openOmniInTab(tab).catch(() => {});
+});
 
-// Check if tabs have changed and actions need to be fetched again
-browser.tabs.onUpdated.addListener(() => resetOmni());
-browser.tabs.onCreated.addListener(() => resetOmni());
-browser.tabs.onRemoved.addListener(() => resetOmni());
+browser.commands.onCommand.addListener((command, tab) => {
+	if (command === "open-omni") {
+		const handleTab = (targetTab) => {
+			if (!targetTab) return;
+			if (!isRestrictedUrl(targetTab.url) || isOwnNewTabUrl(targetTab.url)) {
+				openOmniInTab(targetTab).catch(() => {});
+			} else {
+				browser.tabs.create({ url: "./newtab.html" }).then(() => {
+					newtaburl = targetTab.url;
+					browser.tabs.remove(targetTab.id);
+				}).catch(() => {});
+			}
+		};
+		if (tab && typeof tab.id === "number") {
+			handleTab(tab);
+		} else {
+			getCurrentTab().then(handleTab).catch(() => {});
+		}
+		syncOpenShortcut();
+	}
+});
 
-// Lots of different actions
-const switchTab = (tab) => {
-	browser.tabs.highlight({
-		tabs: tab.index,
-		windowId: tab.windowId
-	})
-	browser.windows.update(
-		tab.windowId,
-		{ focused: true }
-	)
-}
-const goBack = (tab) => {
-	browser.tabs.goBack({
-		tabs: tab.index
-	})
-}
-const goForward = (tab) => {
-	browser.tabs.goForward({
-		tabs: tab.index
-	})
-}
-const duplicateTab = (tab) => {
+function restoreNewTab() {
 	getCurrentTab().then((response) => {
-		browser.tabs.duplicate(response.id);
-	})
-}
-const createBookmark = (tab) => {
-	getCurrentTab().then((response) => {
-		browser.bookmarks.create({
-			title: response.title,
-			url: response.url
+		if (!response) return;
+		browser.tabs.create({ url: newtaburl || "about:newtab" }).then(() => {
+			browser.tabs.remove(response.id);
 		});
-	})
-}
-const muteTab = (mute) =>{
-	getCurrentTab().then((response) => {
-		browser.tabs.update(response.id, {"muted": mute})
 	});
 }
-const reloadTab = () => {
-	browser.tabs.reload();
+
+const getTabsList = (force) => {
+	if (!force && !tabsDirty && cachedTabs) {
+		return Promise.resolve(cachedTabs);
+	}
+	return browser.tabs.query({}).then((tabs) => {
+		const mapped = (tabs || []).map((tab) => {
+			const url = tab.url || tab.pendingUrl || "";
+			const host = getHostname(url);
+			return {
+				id: tab.id,
+				index: tab.index,
+				windowId: tab.windowId,
+				active: Boolean(tab.active),
+				pinned: Boolean(tab.pinned),
+				mutedInfo: tab.mutedInfo || null,
+				title: tab.title || host || url,
+				url: url,
+				favIconUrl: tab.favIconUrl || "",
+				desc: host ? "Firefox tab · " + host : "Firefox tab",
+				keycheck: false,
+				action: "switch-tab",
+				type: "tab"
+			};
+		});
+		cachedTabs = mapped;
+		tabsDirty = false;
+		return mapped;
+	});
+};
+
+const getBookmarksList = (force) => {
+	if (!force && cachedBookmarks && Date.now() - bookmarksFetchedAt < BOOKMARKS_TTL_MS) {
+		return Promise.resolve(cachedBookmarks);
+	}
+	return browser.bookmarks.getRecent(100).then((bookmarks) => {
+		const list = [];
+		const process_bookmark = (nodes) => {
+			for (const bookmark of nodes || []) {
+				if (bookmark.url) {
+					list.push({title:bookmark.title || bookmark.url, desc:"Bookmark", id:bookmark.id, url:bookmark.url, type:"bookmark", action:"bookmark", emoji:true, emojiChar:"⭐️", keycheck:false});
+				}
+				if (bookmark.children) {
+					process_bookmark(bookmark.children);
+				}
+			}
+		};
+		process_bookmark(bookmarks);
+		cachedBookmarks = list;
+		bookmarksFetchedAt = Date.now();
+		return list;
+	});
+};
+
+const getHistoryList = (force) => {
+	if (!force && cachedHistory && Date.now() - historyFetchedAt < HISTORY_TTL_MS) {
+		return Promise.resolve(cachedHistory);
+	}
+	return browser.history.search({ text: "", maxResults: 150, startTime: 0 }).then((items) => {
+		const seen = new Set();
+		const list = [];
+		for (const item of items || []) {
+			if (!item.url || seen.has(item.url)) continue;
+			seen.add(item.url);
+			const host = getHostname(item.url);
+			list.push({
+				title: item.title || host || item.url,
+				desc: host ? "History · " + host : item.url,
+				id: item.id,
+				url: item.url,
+				type: "history",
+				action: "history-item",
+				emoji: true,
+				emojiChar: "🏛",
+				keycheck: false
+			});
+		}
+		cachedHistory = list;
+		historyFetchedAt = Date.now();
+		return list;
+	});
+};
+
+const buildActions = async (senderTab) => {
+	if (buildInFlight) {
+		return buildInFlight;
+	}
+	buildInFlight = (async () => {
+		const settings = await getSettings();
+		const disabledSet = new Set(Array.isArray(settings.disabledActions) ? settings.disabledActions : []);
+		const [tabs, bookmarks, history] = await Promise.all([
+			settings.showTabs ? getTabsList() : Promise.resolve([]),
+			settings.showBookmarks ? getBookmarksList() : Promise.resolve([]),
+			settings.showHistory ? getHistoryList() : Promise.resolve([])
+		]);
+		const activeTab = senderTab || tabs.find((t) => t.active) || null;
+		const rawDefaultActions = settings.showActions ? await getDefaultActions(activeTab) : [];
+		const defaultActions = rawDefaultActions.filter((item) => !item.id || !disabledSet.has(item.id));
+		const search = settings.showSearch ? [
+			{title:"Search", desc:"Search for a query", type:"action", action:"search", emoji:true, emojiChar:"🔍", keycheck:false},
+			{title:"Search", desc:"Go to website", type:"action", action:"goto", emoji:true, emojiChar:"🔍", keycheck:false}
+		] : [];
+		actions = tabs.concat(defaultActions, bookmarks, history, search);
+		return { actions, settings, shortcut: cachedShortcut };
+	})();
+	try {
+		return await buildInFlight;
+	} finally {
+		buildInFlight = null;
+	}
+};
+
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+	if (
+		changeInfo &&
+		(changeInfo.title !== undefined ||
+			changeInfo.url !== undefined ||
+			changeInfo.favIconUrl !== undefined ||
+			changeInfo.pinned !== undefined ||
+			changeInfo.mutedInfo !== undefined ||
+			changeInfo.status === "complete")
+	) {
+		tabsDirty = true;
+	}
+});
+browser.tabs.onCreated.addListener(() => { tabsDirty = true; });
+browser.tabs.onRemoved.addListener(() => { tabsDirty = true; });
+browser.tabs.onMoved.addListener(() => { tabsDirty = true; });
+
+if (browser.bookmarks) {
+	const invalidateBookmarks = () => { cachedBookmarks = null; bookmarksFetchedAt = 0; };
+	browser.bookmarks.onCreated.addListener(invalidateBookmarks);
+	browser.bookmarks.onRemoved.addListener(invalidateBookmarks);
+	browser.bookmarks.onChanged.addListener(invalidateBookmarks);
+	browser.bookmarks.onMoved.addListener(invalidateBookmarks);
 }
+
+if (browser.storage && browser.storage.onChanged) {
+	browser.storage.onChanged.addListener((changes, area) => {
+		if (area === "sync") {
+			cachedSettings = null;
+		}
+	});
+}
+
+const switchTab = (tab) => {
+	if (tab && typeof tab.id === "number") {
+		browser.tabs.update(tab.id, { active: true }).catch(() => {});
+	} else if (tab) {
+		browser.tabs.highlight({ tabs: tab.index, windowId: tab.windowId });
+	}
+	if (tab && typeof tab.windowId === "number") {
+		browser.windows.update(tab.windowId, { focused: true }).catch(() => {});
+	}
+};
+const goBack = (tab) => {
+	if (tab && typeof tab.id === "number") browser.tabs.goBack(tab.id).catch(() => {});
+	else browser.tabs.goBack().catch(() => {});
+};
+const goForward = (tab) => {
+	if (tab && typeof tab.id === "number") browser.tabs.goForward(tab.id).catch(() => {});
+	else browser.tabs.goForward().catch(() => {});
+};
+const duplicateTab = () => {
+	getCurrentTab().then((response) => {
+		if (response) browser.tabs.duplicate(response.id);
+	});
+};
+const createBookmark = () => {
+	getCurrentTab().then((response) => {
+		if (!response) return;
+		browser.bookmarks.create({ title: response.title, url: response.url });
+	});
+};
+const muteTab = (mute) => {
+	getCurrentTab().then((response) => {
+		if (response) browser.tabs.update(response.id, { muted: mute });
+	});
+};
+const reloadTab = () => { browser.tabs.reload(); };
 const pinTab = (pin) => {
 	getCurrentTab().then((response) => {
-		browser.tabs.update(response.id, {"pinned": pin})
+		if (response) browser.tabs.update(response.id, { pinned: pin });
 	});
-}
+};
 const clearAllData = () => {
-	browser.browsingData.remove({
-		"since": (new Date()).getTime()
-	}, {
-		"appcache": true,
+	browser.browsingData.remove({ "since": (new Date()).getTime() }, {
 		"cache": true,
-		"cacheStorage": true,
 		"cookies": true,
 		"downloads": true,
-		"fileSystems": true,
 		"formData": true,
 		"history": true,
 		"indexedDB": true,
 		"localStorage": true,
 		"passwords": true,
-		"serviceWorkers": true,
-		"webSQL": true
+		"serviceWorkers": true
 	});
-}
-const clearBrowsingData = () => {
-	browser.browsingData.removeHistory({"since": 0});
-}
-const clearCookies = () =>{
-	browser.browsingData.removeCookies({"since": 0});
-}
-const clearCache = () => {
-	browser.browsingData.removeCache({"since": 0});
-}
-const clearLocalStorage = () => {
-	browser.browsingData.removeLocalStorage({"since": 0});
-}
-const clearPasswords = () => {
-	browser.browsingData.removePasswords({"since": 0});
-}
-const openbrowserUrl = (url) => {
-	browser.tabs.create({url: 'browser://'+url+'/'});
-}
-const openIncognito = () => {
-	browser.windows.create({"incognito": true});
-}
-const closeWindow = (id) => {
-	browser.windows.remove(id);
-}
-const closeTab = (tab) => {
-	browser.tabs.remove(tab.id);
-}
-const closeCurrentTab = () => {
-	getCurrentTab().then(closeTab)
-}
-const removeBookmark = (bookmark) => {
-	browser.bookmarks.remove(bookmark.id);
-}
+};
+const clearBrowsingData = () => { browser.browsingData.removeHistory({"since": 0}); };
+const clearCookies = () => { browser.browsingData.removeCookies({"since": 0}); };
+const clearCache = () => { browser.browsingData.removeCache({"since": 0}); };
+const clearLocalStorage = () => { browser.browsingData.removeLocalStorage({"since": 0}); };
+const clearPasswords = () => { browser.browsingData.removePasswords({"since": 0}); };
+const openbrowserUrl = (url) => { browser.tabs.create({url: 'about:' + url}); };
+const openIncognito = () => { browser.windows.create({"incognito": true}); };
+const closeWindow = (id) => { browser.windows.remove(id); };
+const closeTab = (tab) => { if (tab && typeof tab.id === "number") browser.tabs.remove(tab.id); };
+const closeCurrentTab = () => { getCurrentTab().then(closeTab); };
+const removeBookmark = (bookmark) => { if (bookmark && bookmark.id) browser.bookmarks.remove(bookmark.id); };
 
-// Receive messages from any tab
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 	switch (message.request) {
 		case "get-actions":
-			buildActions().then((payload) => {
+			if (cachedShortcut === null) syncOpenShortcut();
+			buildActions(sender && sender.tab ? sender.tab : null).then((payload) => {
 				sendResponse(payload);
 			}).catch(() => {
-				sendResponse({ actions: actions, settings: DEFAULT_SETTINGS });
+				sendResponse({ actions: actions, settings: cachedSettings || DEFAULT_SETTINGS, shortcut: cachedShortcut });
 			});
 			return true;
 		case "get-action-catalog":
-			getDefaultActions().then((list) => {
+			getDefaultActions(sender && sender.tab ? sender.tab : null).then((list) => {
 				const catalog = list.map((a) => ({
 					id: a.id,
 					category: a.category || "Other",
@@ -446,16 +535,16 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			switchTab(message.tab);
 			break;
 		case "go-back":
-			goBack(message.tab);
+			goBack(sender && sender.tab ? sender.tab : message.tab);
 			break;
 		case "go-forward":
-			goForward(message.tab);
+			goForward(sender && sender.tab ? sender.tab : message.tab);
 			break;
 		case "duplicate-tab":
-			duplicateTab(message.tab);
+			duplicateTab();
 			break;
 		case "create-bookmark":
-			createBookmark(message.tab);
+			createBookmark();
 			break;
 		case "mute":
 			muteTab(true);
@@ -489,7 +578,8 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			break;
 		case "remove-passwords":
 			clearPasswords();
-		case "history": // Fallthrough
+			break;
+		case "history":
 		case "downloads":
 		case "extensions":
 		case "settings":
@@ -497,13 +587,13 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			openbrowserUrl(message.request);
 			break;
 		case "manage-data":
-			openbrowserUrl("settings/clearBrowserData");
+			openbrowserUrl("preferences#privacy");
 			break;
 		case "incognito":
 			openIncognito();
 			break;
 		case "close-window":
-			closeWindow(sender.tab.windowId);
+			if (sender && sender.tab) closeWindow(sender.tab.windowId);
 			break;
 		case "close-tab":
 			closeCurrentTab();
@@ -533,7 +623,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			return true;
 		case "search-bookmarks":
 			if (!message.query) {
-				getBookmarksList().then((data) => sendResponse({ bookmarks: data }));
+				getBookmarksList(true).then((data) => sendResponse({ bookmarks: data }));
 				return true;
 			}
 			browser.bookmarks.search({query:message.query}).then((data) => {
@@ -542,7 +632,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 					action.emoji = true;
 					action.emojiChar = "⭐️";
 					action.action = "bookmark";
-					action.keyCheck = false;
+					action.keycheck = false;
 					return action;
 				});
 				sendResponse({bookmarks:filtered});
@@ -574,11 +664,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			break;
 		case "close-omni":
 			getCurrentTab().then((response) => {
-				browser.tabs.sendMessage(response.id, {request: "close-omni"});
-			});
+				if (response && typeof response.id === "number") {
+					browser.tabs.sendMessage(response.id, {request: "close-omni"}, { frameId: 0 }).catch(() => {});
+				}
+			}).catch(() => {});
 			break;
-		}
+	}
 });
-
-// Get actions
-resetOmni();
