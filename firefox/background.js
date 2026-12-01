@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS = {
 	showHistory: true,
 	showActions: true,
 	showSearch: true,
+	panelOpacity: 85,
 	disabledActions: []
 };
 

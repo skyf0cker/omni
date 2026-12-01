@@ -117,6 +117,37 @@
 
 			<div class="divider"></div>
 
+			<section class="appearance-section" aria-label="Appearance">
+				<div class="section-label">Appearance</div>
+				<div class="appearance-list">
+					<div class="range-row">
+						<div class="row-icon icon-blue" aria-hidden="true">
+							<svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+								<circle cx="9" cy="9" r="6.25" stroke="currentColor" stroke-width="1.5"/>
+								<path d="M9 2.75V15.25C12.45 15.25 15.25 12.45 15.25 9C15.25 5.55 12.45 2.75 9 2.75Z" fill="currentColor" fill-opacity="0.28"/>
+							</svg>
+						</div>
+						<div class="row-copy">
+							<div class="row-title">Palette opacity</div>
+							<div class="row-desc">Adjust command palette background opacity</div>
+						</div>
+						<div class="range-controls">
+							<input id="opt-opacity" class="range-slider" type="range" min="20" max="100" step="5" value="85" aria-label="Palette opacity">
+							<span id="opt-opacity-value" class="value-pill">85%</span>
+						</div>
+					</div>
+					<div class="opacity-preview-stage" aria-hidden="true">
+						<div class="opacity-preview-panel" id="opacity-preview-panel">
+							<span class="preview-dot"></span>
+							<span class="preview-text">Type a command or search...</span>
+							<span class="preview-esc">ESC</span>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<div class="divider"></div>
+
 			<section id="actions-section" class="actions-section" aria-label="Built-in Actions">
 				<div class="actions-toolbar">
 					<div class="actions-heading">

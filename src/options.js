@@ -4,6 +4,7 @@ const DEFAULT_SETTINGS = {
 	showHistory: true,
 	showActions: true,
 	showSearch: true,
+	panelOpacity: 85,
 	disabledActions: []
 };
 
@@ -19,6 +20,32 @@ let actionCatalog = [];
 let filterQuery = "";
 let collapsedGroups = new Set(["Create & Web Shortcuts"]);
 let saveTimer = null;
+let opacitySaveTimer = null;
+
+function normalizePanelOpacity(val) {
+	const n = Number(val);
+	if (!Number.isFinite(n)) return DEFAULT_SETTINGS.panelOpacity;
+	return Math.max(20, Math.min(100, Math.round(n)));
+}
+
+function applyAppearanceToUI() {
+	const pct = normalizePanelOpacity(currentSettings.panelOpacity);
+	currentSettings.panelOpacity = pct;
+	const slider = document.getElementById("opt-opacity");
+	const valuePill = document.getElementById("opt-opacity-value");
+	const preview = document.getElementById("opacity-preview-panel");
+	if (slider) {
+		slider.value = String(pct);
+		const fillPct = ((pct - 20) / 80) * 100;
+		slider.style.background = "linear-gradient(to right, var(--accent) 0%, var(--accent) " + fillPct + "%, var(--switch-off) " + fillPct + "%, var(--switch-off) 100%)";
+	}
+	if (valuePill) {
+		valuePill.textContent = pct + "%";
+	}
+	if (preview) {
+		preview.style.setProperty("--preview-alpha", (pct / 100).toFixed(2));
+	}
+}
 
 function showSavedPill() {
 	const pill = document.getElementById("save-pill");
@@ -246,6 +273,7 @@ function loadAll() {
 			currentSettings.disabledActions = [];
 		}
 		applySourceTogglesToUI();
+		applyAppearanceToUI();
 
 		chrome.runtime.sendMessage({ request: "get-action-catalog" }, (response) => {
 			if (chrome.runtime.lastError || !response || !Array.isArray(response.catalog)) {
@@ -266,9 +294,28 @@ document.addEventListener("DOMContentLoaded", () => {
 			const key = input.getAttribute("data-key");
 			currentSettings[key] = input.checked;
 			applySourceTogglesToUI();
+		applyAppearanceToUI();
 			saveSettings();
 		});
 	});
+
+	const opacityInput = document.getElementById("opt-opacity");
+	if (opacityInput) {
+		opacityInput.addEventListener("input", () => {
+			currentSettings.panelOpacity = normalizePanelOpacity(opacityInput.value);
+			applyAppearanceToUI();
+			clearTimeout(opacitySaveTimer);
+			opacitySaveTimer = setTimeout(() => {
+				saveSettings();
+			}, 120);
+		});
+		opacityInput.addEventListener("change", () => {
+			clearTimeout(opacitySaveTimer);
+			currentSettings.panelOpacity = normalizePanelOpacity(opacityInput.value);
+			applyAppearanceToUI();
+			saveSettings();
+		});
+	}
 
 	const filterInput = document.getElementById("action-filter");
 	if (filterInput) {
@@ -301,6 +348,7 @@ document.addEventListener("DOMContentLoaded", () => {
 				filterQuery = "";
 			}
 			applySourceTogglesToUI();
+		applyAppearanceToUI();
 			saveSettings();
 			renderActionGroups();
 		});
