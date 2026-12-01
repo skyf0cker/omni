@@ -351,7 +351,7 @@
 		var lastMouseY = null;
 		var toastTimer = null;
 		var openRequestSeq = 0;
-		var lastLocalToggleAt = 0;
+		var lastLocalToggleAt = -Infinity;
 		var openShortcutSpec = null;
 		var isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 
