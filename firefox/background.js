@@ -498,7 +498,12 @@ const clearPasswords = () => { browser.browsingData.removePasswords({"since": 0}
 const openbrowserUrl = (url) => { browser.tabs.create({url: 'about:' + url}); };
 const openIncognito = () => { browser.windows.create({"incognito": true}); };
 const closeWindow = (id) => { browser.windows.remove(id); };
-const closeTab = (tab) => { if (tab && typeof tab.id === "number") browser.tabs.remove(tab.id); };
+const closeTab = (tab) => {
+	if (tab && typeof tab.id === "number") {
+		tabsDirty = true;
+		browser.tabs.remove(tab.id).catch(() => {});
+	}
+};
 const closeCurrentTab = () => { getCurrentTab().then(closeTab); };
 const removeBookmark = (bookmark) => { if (bookmark && bookmark.id) browser.bookmarks.remove(bookmark.id); };
 

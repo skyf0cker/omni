@@ -796,6 +796,19 @@
 			newTabText.textContent = "new tab";
 			arrows.appendChild(newTabText);
 
+			var dot2 = document.createElement("span");
+			dot2.className = "omni-hint-dot";
+			dot2.setAttribute("aria-hidden", "true");
+			dot2.textContent = "·";
+			arrows.appendChild(dot2);
+
+			arrows.appendChild(createShortcutCap("⌃X"));
+
+			var closeTabText = document.createElement("span");
+			closeTabText.className = "omni-hint-text";
+			closeTabText.textContent = "close tab";
+			arrows.appendChild(closeTabText);
+
 			footer.appendChild(resultsEl);
 			footer.appendChild(arrows);
 
@@ -1337,6 +1350,22 @@
 			}
 		}
 
+		function closeSelectedTab() {
+			var action = visibleItems[activeIndex];
+			if (!action || action.type !== "tab" || typeof action.id !== "number") {
+				return;
+			}
+			var targetId = action.id;
+			safeSendMessage({ request: "remove", type: "tab", action: action });
+
+			var nextActions = actions.filter((a) => !(a && a.type === "tab" && a.id === targetId));
+			applyActionsData(nextActions);
+
+			var nextVisible = visibleItems.filter((item, idx) => idx !== activeIndex && !(item && item.type === "tab" && item.id === targetId));
+			var nextActive = nextVisible.length ? Math.min(activeIndex, nextVisible.length - 1) : 0;
+			renderList(nextVisible, { useUrlAsDesc: useUrlAsDescMode, activeIndex: nextActive, preserveScroll: true });
+		}
+
 		function openShortcuts() {
 			safeSendMessage({ request: "extensions/shortcuts" });
 		}
@@ -1393,6 +1422,8 @@
 				(e.ctrlKey && !e.metaKey && !e.altKey && (key === "p" || e.code === "KeyP" || e.keyCode === 80));
 			var isNext = e.keyCode === 40 || e.key === "ArrowDown" ||
 				(e.ctrlKey && !e.metaKey && !e.altKey && (key === "n" || e.code === "KeyN" || e.keyCode === 78));
+			var isCloseTab = !e.isComposing && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+				(key === "x" || e.code === "KeyX" || e.keyCode === 88);
 
 			if (isPrev) {
 				e.preventDefault();
@@ -1404,6 +1435,11 @@
 				e.stopPropagation();
 				e.stopImmediatePropagation();
 				moveSelection(1);
+			} else if (isCloseTab) {
+				e.preventDefault();
+				e.stopPropagation();
+				e.stopImmediatePropagation();
+				closeSelectedTab();
 			} else if (e.keyCode === 9 || e.key === "Tab") {
 				e.preventDefault();
 				e.stopPropagation();

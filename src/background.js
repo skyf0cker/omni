@@ -620,7 +620,8 @@ const closeWindow = (id) => {
 };
 const closeTab = (tab) => {
 	if (tab && typeof tab.id === "number") {
-		chrome.tabs.remove(tab.id);
+		tabsDirty = true;
+		chrome.tabs.remove(tab.id).catch(() => {});
 	}
 };
 const closeCurrentTab = () => {
