@@ -1,6 +1,6 @@
 {
-	"name": "Omni - Bookmark, History, & Tab Manager",
-	"description": "Supercharge Chrome with commands, shortcuts, and more",
+	"name": "inmo",
+	"description": "Fast command palette for tabs, bookmarks, history, and browser actions",
 	"offline_enabled": true,
 	"version": "1.4.7",
 	"manifest_version": 3,

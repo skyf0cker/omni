@@ -762,8 +762,8 @@
 			settingsBtnEl = document.createElement("button");
 			settingsBtnEl.type = "button";
 			settingsBtnEl.id = "omni-settings-btn";
-			settingsBtnEl.title = "Omni Preferences";
-			settingsBtnEl.setAttribute("aria-label", "Omni Preferences");
+			settingsBtnEl.title = "inmo Preferences";
+			settingsBtnEl.setAttribute("aria-label", "inmo Preferences");
 			var gearSvg = createSvgElement("svg", { width: "14", height: "14", viewBox: "0 0 18 18", fill: "none" });
 			gearSvg.appendChild(createSvgElement("circle", { cx: "9", cy: "9", r: "2.6", stroke: "currentColor", "stroke-width": "1.5" }));
 			gearSvg.appendChild(createSvgElement("path", { d: "M9 2.2V3.8M9 14.2V15.8M2.2 9H3.8M14.2 9H15.8M4.2 4.2L5.3 5.3M12.7 12.7L13.8 13.8M13.8 4.2L12.7 5.3M5.3 12.7L4.2 13.8", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round" }));
