@@ -237,7 +237,11 @@ function restoreNewTab() {
 }
 
 const getTabsList = () => browser.tabs.query({}).then((tabs) => (tabs || []).map((tab) => {
-	tab.desc = "Firefox tab";
+	if (!tab.url && tab.pendingUrl) {
+		tab.url = tab.pendingUrl;
+	}
+	const host = getHostname(tab.url);
+	tab.desc = host ? "Firefox tab · " + host : "Firefox tab";
 	tab.keycheck = false;
 	tab.action = "switch-tab";
 	tab.type = "tab";

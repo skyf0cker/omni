@@ -305,7 +305,11 @@ function restoreNewTab() {
 const getTabsList = () => new Promise((resolve) => {
 	chrome.tabs.query({}, (tabs) => {
 		const mapped = (tabs || []).map((tab) => {
-			tab.desc = "Chrome tab";
+			if (!tab.url && tab.pendingUrl) {
+				tab.url = tab.pendingUrl;
+			}
+			const host = getHostname(tab.url);
+			tab.desc = host ? "Chrome tab · " + host : "Chrome tab";
 			tab.keycheck = false;
 			tab.action = "switch-tab";
 			tab.type = "tab";

@@ -628,6 +628,22 @@ function initOmni() {
 		return !!pattern.test(str);
 	}
 
+	function getSearchableUrl(url) {
+		if (!url) {
+			return "";
+		}
+		var lower = url.toLowerCase();
+		if (lower.indexOf("%") !== -1) {
+			try {
+				var decoded = decodeURIComponent(url).toLowerCase();
+				if (decoded !== lower) {
+					return lower + " " + decoded;
+				}
+			} catch (e) {}
+		}
+		return lower;
+	}
+
 	// Search for an action in the omni
 	function search(e) {
 		var rawValue = inputEl.value;
@@ -674,20 +690,21 @@ function initOmni() {
 				var itemType = item.getAttribute("data-type");
 				var nameText = (item.querySelector(".omni-item-name")?.textContent || "").toLowerCase();
 				var descText = (item.querySelector(".omni-item-desc")?.textContent || "").toLowerCase();
+				var urlText = getSearchableUrl(item.getAttribute("data-url"));
 				var show = false;
 
 				if (value.startsWith("/tabs")) {
 					var q = value.replace("/tabs ", "");
-					show = q == "/tabs" ? itemType == "tab" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && itemType == "tab";
+					show = q == "/tabs" ? itemType == "tab" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1 || urlText.indexOf(q) > -1) && itemType == "tab";
 				} else if (value.startsWith("/remove")) {
 					var q = value.replace("/remove ", "");
 					var isRemovable = itemType == "bookmark" || itemType == "tab";
-					show = q == "/remove" ? isRemovable : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && isRemovable;
+					show = q == "/remove" ? isRemovable : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1 || urlText.indexOf(q) > -1) && isRemovable;
 				} else if (value.startsWith("/actions")) {
 					var q = value.replace("/actions ", "");
-					show = q == "/actions" ? itemType == "action" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1) && itemType == "action";
+					show = q == "/actions" ? itemType == "action" : (nameText.indexOf(q) > -1 || descText.indexOf(q) > -1 || urlText.indexOf(q) > -1) && itemType == "action";
 				} else {
-					show = nameText.indexOf(value) > -1 || descText.indexOf(value) > -1;
+					show = nameText.indexOf(value) > -1 || descText.indexOf(value) > -1 || urlText.indexOf(value) > -1;
 				}
 
 				item.style.display = show ? "" : "none";
